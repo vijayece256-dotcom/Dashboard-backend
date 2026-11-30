@@ -5,6 +5,7 @@ import { TaskCommentModel } from '../../../models/task-comment.model';
 import { TaskModel } from '../../../models/task.model';
 import { activityRoleLabel, recordActivity } from '../../../services/project-activity.service';
 import { validateCommentInput } from '../../../validations/project-comment.validation';
+import { notifyCommentMentions, validateCommentMentions } from '../../../services/comment-notification.service';
 
 const router = Router({ mergeParams: true });
 
@@ -35,9 +36,11 @@ function presentComment<T extends { employeeId: unknown }>(comment: T) {
 router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const task = await findTask(req.params.taskId);
-    const comments = validateCommentInput(req.body);
+    const { comments, mentions } = validateCommentInput(req.body);
     const actor = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
+    await validateCommentMentions(mentions, actor.customerId);
     const comment = await TaskCommentModel.create({ taskId: task._id, employeeId: actor.customerId, comments });
+    await notifyCommentMentions({ mentions, actorId: actor.customerId, targetType: 'task', targetId: task._id, commentId: comment._id, targetLabel: task.taskTicketId });
     await recordActivity({
       type: 'task', taskId: task._id, actorId: actor.customerId, actorRole: actor.userType,
       action: 'TASK_COMMENT_ADDED', message: `${activityRoleLabel(actor.userType)} added a comment to ${task.taskTicketId}`,
@@ -59,13 +62,19 @@ router.put('/:commentId', async (req: Request, res: Response, next: NextFunction
   try {
     validateCommentId(req.params.commentId);
     const task = await findTask(req.params.taskId);
-    const comments = validateCommentInput(req.body);
+    const { comments, mentions } = validateCommentInput(req.body);
     const actor = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
+    await validateCommentMentions(mentions, actor.customerId);
+    const previous = await TaskCommentModel.findOne({ _id: req.params.commentId, taskId: task._id, employeeId: actor.customerId }).select('comments').lean();
+    if (!previous) throw new HttpError(404, 'Comment not found for this task');
+    const previousMentionIds = new Set(validateCommentInput({ comments: previous.comments }).mentions.map(String));
+    const newMentions = mentions.filter((id) => !previousMentionIds.has(id.toString()));
     const comment = await TaskCommentModel.findOneAndUpdate(
       { _id: req.params.commentId, taskId: task._id, employeeId: actor.customerId },
       { $set: { comments } }, { new: true, runValidators: true },
     ).populate('employeeId', 'firstname lastname').lean();
     if (!comment) throw new HttpError(404, 'Comment not found for this task');
+    await notifyCommentMentions({ mentions: newMentions, actorId: actor.customerId, targetType: 'task', targetId: task._id, commentId: new Types.ObjectId(req.params.commentId), targetLabel: task.taskTicketId });
     await recordActivity({
       type: 'task', taskId: task._id, actorId: actor.customerId, actorRole: actor.userType,
       action: 'TASK_COMMENT_UPDATED', message: `${activityRoleLabel(actor.userType)} edited a comment on ${task.taskTicketId}`,

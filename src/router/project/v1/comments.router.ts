@@ -1,9 +1,10 @@
 import { NextFunction, Request, Response, Router } from 'express';
-import { isValidObjectId } from 'mongoose';
+import { isValidObjectId, Types } from 'mongoose';
 import { HttpError } from '../../../middlewares/error';
 import { ProjectCommentModel } from '../../../models/project-comment.model';
 import { ProjectModel } from '../../../models/project.model';
 import { activityRoleLabel, recordProjectActivity } from '../../../services/project-activity.service';
+import { notifyCommentMentions, validateCommentMentions } from '../../../services/comment-notification.service';
 import { validateCommentInput } from '../../../validations/project-comment.validation';
 
 const router = Router({ mergeParams: true });
@@ -36,12 +37,14 @@ function presentComment<T extends { employeeId: unknown }>(comment: T) {
 router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const project = await findProject(req.params.projectId);
-    const comments = validateCommentInput(req.body);
+    const { comments, mentions } = validateCommentInput(req.body);
+    await validateCommentMentions(mentions, res.locals.auth.customerId);
     const comment = await ProjectCommentModel.create({
       projectId: project._id,
       employeeId: res.locals.auth.customerId,
       comments,
     });
+    await notifyCommentMentions({ mentions, actorId: res.locals.auth.customerId, targetType: 'project', targetId: project._id, commentId: comment._id, targetLabel: project.projectID });
     const actor = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
     await recordProjectActivity({
       projectId: project._id,
@@ -72,7 +75,13 @@ router.put('/:commentId', async (req: Request, res: Response, next: NextFunction
   try {
     validateCommentId(req.params.commentId);
     const project = await findProject(req.params.projectId);
-    const comments = validateCommentInput(req.body);
+    const { comments, mentions } = validateCommentInput(req.body);
+    const actorId = res.locals.auth.customerId;
+    await validateCommentMentions(mentions, actorId);
+    const previous = await ProjectCommentModel.findOne({ _id: req.params.commentId, projectId: project._id, employeeId: actorId }).select('comments').lean();
+    if (!previous) throw new HttpError(404, 'Comment not found for this project');
+    const previousMentionIds = new Set(validateCommentInput({ comments: previous.comments }).mentions.map(String));
+    const newMentions = mentions.filter((id) => !previousMentionIds.has(id.toString()));
     const comment = await ProjectCommentModel.findOneAndUpdate(
       {
         _id: req.params.commentId,
@@ -83,6 +92,7 @@ router.put('/:commentId', async (req: Request, res: Response, next: NextFunction
       { new: true, runValidators: true },
     ).populate('employeeId', employeeProjection).lean();
     if (!comment) throw new HttpError(404, 'Comment not found for this project');
+    await notifyCommentMentions({ mentions: newMentions, actorId, targetType: 'project', targetId: project._id, commentId: new Types.ObjectId(req.params.commentId), targetLabel: project.projectID });
     const actor = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
     await recordProjectActivity({
       projectId: project._id,

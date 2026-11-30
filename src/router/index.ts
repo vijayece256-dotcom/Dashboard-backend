@@ -16,6 +16,7 @@ import boardRouter from './board/v1/board.router';
 import taskRouter from './task/v1/task.router';
 import taskCommentsRouter from './task/v1/comments.router';
 import commentsRouter from './comments/v1/comments.router';
+import notificationRouter from './notification/v1/notification.router';
 import { authenticate } from '../middlewares/authenticate';
 import { requireAdmin } from '../middlewares/require-admin';
 import { requireRoles } from '../middlewares/require-roles';
@@ -33,6 +34,7 @@ router.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerDocument, {
 
 router.use('/v1/auth', authRouter);
 router.use('/v1/comments', authenticate, requireRoles('admin', 'employee'), commentsRouter);
+router.use('/v1/notifications', authenticate, requireRoles('admin', 'employee'), notificationRouter);
 router.use('/v1/employee', authenticate, requireAdmin, employeeRouter);
 router.use('/v1/team/designation', authenticate, requireAdmin, designationRouter);
 router.use('/v1/team-designation', authenticate, requireAdmin, teamDesignationCreateRouter);

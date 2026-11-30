@@ -20,7 +20,45 @@ tags:
   - name: Comments
   - name: Project Activity
   - name: Feature
+  - name: Notifications
 paths:
+  /api/v1/notifications/stream:
+    get:
+      tags: [Notifications]
+      summary: Subscribe to real-time notifications
+      description: Opens an authenticated server-sent events stream. Recent notifications are sent on connect, followed by new notifications as they arrive. Use fetch streaming when sending a bearer token.
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Server-sent events. Each notification is sent as an event named notification.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          description: Access token is missing, invalid, expired, or revoked.
+  /api/v1/notifications:
+    get:
+      tags: [Notifications]
+      summary: List notifications for the authenticated user
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Notifications returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unreadCount, notifications]
+                properties:
+                  unreadCount:
+                    type: integer
+                    description: Number of notifications without a readAt timestamp.
+                  notifications:
+                    type: array
+                    items: { type: object }
   /api/v1/feature:
     get:
       tags: [Feature]
@@ -1148,6 +1186,11 @@ paths:
         required: true
         content:
           application/json:
+            examples:
+              singleMention:
+                $ref: '#/components/examples/SingleCommentMention'
+              multipleMentions:
+                $ref: '#/components/examples/MultipleCommentMentions'
             schema:
               $ref: '#/components/schemas/ProjectCommentInput'
       responses:
@@ -1193,6 +1236,11 @@ paths:
         required: true
         content:
           application/json:
+            examples:
+              singleMention:
+                $ref: '#/components/examples/SingleCommentMention'
+              multipleMentions:
+                $ref: '#/components/examples/MultipleCommentMentions'
             schema:
               $ref: '#/components/schemas/ProjectCommentInput'
       responses:
@@ -1279,6 +1327,11 @@ paths:
         required: true
         content:
           application/json:
+            examples:
+              singleMention:
+                $ref: '#/components/examples/SingleCommentMention'
+              multipleMentions:
+                $ref: '#/components/examples/MultipleCommentMentions'
             schema:
               $ref: '#/components/schemas/ProjectCommentInput'
       responses:
@@ -1294,6 +1347,11 @@ paths:
         required: true
         content:
           application/json:
+            examples:
+              singleMention:
+                $ref: '#/components/examples/SingleCommentMention'
+              multipleMentions:
+                $ref: '#/components/examples/MultipleCommentMentions'
             schema:
               $ref: '#/components/schemas/ProjectCommentInput'
       responses:
@@ -1325,6 +1383,11 @@ paths:
         required: true
         content:
           application/json:
+            examples:
+              singleMention:
+                $ref: '#/components/examples/SingleCommentMention'
+              multipleMentions:
+                $ref: '#/components/examples/MultipleCommentMentions'
             schema:
               $ref: '#/components/schemas/ProjectCommentInput'
       responses:
@@ -1417,6 +1480,15 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+  examples:
+    SingleCommentMention:
+      summary: Comment with one mention
+      value:
+        comments: '<p><span data-mention-id="64a1b2c3d4e5f607182930ab">@akshay</span> please take a look into this.</p>'
+    MultipleCommentMentions:
+      summary: Comment with multiple mentions
+      value:
+        comments: '<p><span data-mention-id="64a1b2c3d4e5f607182930ab">@akshay</span> Please take a look into this. <span data-mention-id="64a1b2c3d4e5f607182930ac">@venkat</span> help on this.</p>'
   schemas:
     Feature:
       type: object
@@ -1498,7 +1570,8 @@ components:
           type: string
           minLength: 1
           maxLength: 5000
-          example: Initial requirements review is complete.
+          description: Sanitized HTML. Mention spans use data-mention-id with the employee MongoDB ID.
+          example: '<p><span data-mention-id="64a1b2c3d4e5f607182930ab">@akshay</span> please take a look. <span data-mention-id="64a1b2c3d4e5f607182930ac">@venkat</span> help on this.</p>'
     ProjectComment:
       type: object
       required: [_id, projectId, comments, employeeDetails, createdAt, updatedAt]

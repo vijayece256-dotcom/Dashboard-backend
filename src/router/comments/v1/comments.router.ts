@@ -6,6 +6,7 @@ import { ProjectModel } from '../../../models/project.model';
 import { TaskCommentModel } from '../../../models/task-comment.model';
 import { TaskModel } from '../../../models/task.model';
 import { activityRoleLabel, recordActivity, recordProjectActivity } from '../../../services/project-activity.service';
+import { notifyCommentMentions, validateCommentMentions } from '../../../services/comment-notification.service';
 import { validateCommentInput } from '../../../validations/project-comment.validation';
 
 const router = Router();
@@ -113,11 +114,13 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
 router.post('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const target = await resolveTarget(req);
-    const comments = validateCommentInput(req.body);
+    const { comments, mentions } = validateCommentInput(req.body);
     const actor = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
+    await validateCommentMentions(mentions, actor.customerId);
     const commentId = target.type === 'project'
       ? (await ProjectCommentModel.create({ projectId: target.id, employeeId: actor.customerId, comments }))._id
       : (await TaskCommentModel.create({ taskId: target.id, employeeId: actor.customerId, comments }))._id;
+    await notifyCommentMentions({ mentions, actorId: actor.customerId, targetType: target.type, targetId: target.id, commentId, targetLabel: target.type === 'project' ? target.projectID : target.taskTicketId });
     await recordCommentActivity(target, actor, 'added', comments);
     const populated = target.type === 'project'
       ? await ProjectCommentModel.findById(commentId).populate('employeeId', employeeProjection).lean()
@@ -131,13 +134,21 @@ async function updateComment(req: Request, res: Response, next: NextFunction) {
   try {
     const target = await resolveTarget(req);
     const commentId = commentIdFrom(req);
-    const comments = validateCommentInput(req.body);
+    const { comments, mentions } = validateCommentInput(req.body);
     const actor = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
+    await validateCommentMentions(mentions, actor.customerId);
     const scope = target.type === 'project' ? { projectId: target.id } : { taskId: target.id };
+    const previous = target.type === 'project'
+      ? await ProjectCommentModel.findOne({ _id: commentId, ...scope, employeeId: new Types.ObjectId(actor.customerId) }).select('comments').lean()
+      : await TaskCommentModel.findOne({ _id: commentId, ...scope, employeeId: new Types.ObjectId(actor.customerId) }).select('comments').lean();
+    if (!previous) throw new HttpError(404, 'Comment not found for this target or the current user is not its author.');
+    const previousMentionIds = new Set(validateCommentInput({ comments: previous.comments }).mentions.map(String));
+    const newMentions = mentions.filter((id) => !previousMentionIds.has(id.toString()));
     const comment = target.type === 'project'
       ? await ProjectCommentModel.findOneAndUpdate({ _id: commentId, ...scope, employeeId: new Types.ObjectId(actor.customerId) }, { $set: { comments } }, { new: true, runValidators: true }).populate('employeeId', employeeProjection).lean()
       : await TaskCommentModel.findOneAndUpdate({ _id: commentId, ...scope, employeeId: new Types.ObjectId(actor.customerId) }, { $set: { comments } }, { new: true, runValidators: true }).populate('employeeId', employeeProjection).lean();
     if (!comment) throw new HttpError(404, 'Comment not found for this target or the current user is not its author.');
+    await notifyCommentMentions({ mentions: newMentions, actorId: actor.customerId, targetType: target.type, targetId: target.id, commentId: new Types.ObjectId(commentId), targetLabel: target.type === 'project' ? target.projectID : target.taskTicketId });
     await recordCommentActivity(target, actor, 'edited', comments);
     res.status(200).json(presentComment(comment));
   } catch (error) { next(error); }

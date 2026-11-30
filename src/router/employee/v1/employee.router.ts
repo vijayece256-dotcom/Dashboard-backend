@@ -7,6 +7,7 @@ import { FeatureModel } from '../../../models/feature.model';
 import { ProjectModel } from '../../../models/project.model';
 import { RefreshTokenModel } from '../../../models/refresh-token.model';
 import { TeamModel } from '../../../models/team.model';
+import { TaskModel } from '../../../models/task.model';
 import { hashPassword } from '../../../utils/auth';
 import { validateEmployeeInput } from '../../../validations/employee.validation';
 
@@ -251,7 +252,34 @@ router.get('/:employeeId', async (req: Request, res: Response, next: NextFunctio
     const employeeId = validateEmployeeId(req.params.employeeId);
     const employee = await CustomerModel.findOne({ _id: employeeId, userType: 'employee' });
     if (!employee) throw new HttpError(404, 'Employee not found');
-    res.status(200).json(withoutPassword(employee));
+    const [projectCounts, taskCounts] = await Promise.all([
+      ProjectModel.aggregate([
+        { $match: { assignedEmployees: employeeId } },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
+      TaskModel.aggregate([
+        { $match: { employeeId } },
+        { $group: { _id: '$status', count: { $sum: 1 } } },
+      ]),
+    ]);
+    const projectsByStatus = Object.fromEntries(projectCounts.map(({ _id, count }) => [_id, count]));
+    const tasksByStatus = Object.fromEntries(taskCounts.map(({ _id, count }) => [_id, count]));
+    res.status(200).json({
+      ...withoutPassword(employee),
+      project: {
+        totalProject: projectCounts.reduce((total, { count }) => total + count, 0),
+        InProgress: projectsByStatus.InProgress ?? 0,
+        OnHold: projectsByStatus.OnHold ?? 0,
+        Completed: projectsByStatus.Completed ?? 0,
+      },
+      task: {
+        totalTask: taskCounts.reduce((total, { count }) => total + count, 0),
+        New: tasksByStatus.New ?? 0,
+        InProgress: tasksByStatus.InProgress ?? 0,
+        OnHold: tasksByStatus.OnHold ?? 0,
+        Completed: tasksByStatus.Completed ?? 0,
+      },
+    });
   } catch (error) { next(error); }
 });
 
