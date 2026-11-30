@@ -22,6 +22,53 @@ tags:
   - name: Feature
   - name: Notifications
 paths:
+  /api/v1/employee/mention-search:
+    get:
+      tags: [Employee]
+      summary: Search active employees for comment mentions
+      description: Requires an authenticated admin or employee. Searches first name, last name, or employee code by prefix and returns at most 20 lightweight results.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 50
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 20
+            default: 10
+      responses:
+        '200':
+          description: Matching active employees returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [employees, hasMore]
+                properties:
+                  employees:
+                    type: array
+                    items:
+                      type: object
+                      required: [employeeId, firstName, lastName, displayName]
+                      properties:
+                        employeeId: { type: string }
+                        firstName: { type: string }
+                        lastName: { type: string }
+                        displayName: { type: string }
+                        employeeCode: { type: string }
+                  hasMore: { type: boolean }
+        '400': { description: Invalid search query or limit. }
+        '401': { description: Access token is missing, invalid, expired, or revoked. }
+        '403': { description: Admin or employee access is required. }
   /api/v1/notifications/stream:
     get:
       tags: [Notifications]

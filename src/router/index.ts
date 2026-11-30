@@ -5,6 +5,7 @@ import swaggerUi from 'swagger-ui-express';
 import { parse } from 'yaml';
 import authRouter from './authRouter/v1/auth.router';
 import employeeRouter from './employee/v1/employee.router';
+import employeeMentionSearchRouter from './employee/v1/mention-search.router';
 import teamRouter from './team/v1/team.router';
 import teamDesignationCreateRouter from './team/v1/team-designation.router';
 import designationRouter, { teamDesignationRouter } from './designation/v1/designation.router';
@@ -35,6 +36,7 @@ router.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerDocument, {
 router.use('/v1/auth', authRouter);
 router.use('/v1/comments', authenticate, requireRoles('admin', 'employee'), commentsRouter);
 router.use('/v1/notifications', authenticate, requireRoles('admin', 'employee'), notificationRouter);
+router.use('/v1/employee/mention-search', authenticate, requireRoles('admin', 'employee'), employeeMentionSearchRouter);
 router.use('/v1/employee', authenticate, requireAdmin, employeeRouter);
 router.use('/v1/team/designation', authenticate, requireAdmin, designationRouter);
 router.use('/v1/team-designation', authenticate, requireAdmin, teamDesignationCreateRouter);
