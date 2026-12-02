@@ -8,6 +8,7 @@ export interface TaskInput {
   projectId: Types.ObjectId;
   teamId?: Types.ObjectId;
   priority: TaskPriority;
+  startDate?: Date;
   dueDate: Date;
   employeeId?: Types.ObjectId;
   status: TaskStatus;
@@ -25,6 +26,24 @@ function requiredId(value: unknown, key: string, errors: Record<string, string>)
     return undefined;
   }
   return new Types.ObjectId(value);
+}
+
+export function parseTaskDate(value: unknown): Date | undefined {
+  if (typeof value === 'string') {
+    const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(value);
+    if (match) {
+      const day = Number(match[1]);
+      const month = Number(match[2]);
+      const year = Number(match[3]);
+      const parsedDate = new Date(0);
+      parsedDate.setUTCHours(0, 0, 0, 0);
+      parsedDate.setUTCFullYear(year, month - 1, day);
+      if (year > 0 && parsedDate.getUTCFullYear() === year && parsedDate.getUTCMonth() === month - 1 && parsedDate.getUTCDate() === day) {
+        return parsedDate;
+      }
+    }
+  }
+  return undefined;
 }
 
 export function validateTaskInput(value: unknown): TaskInput {
@@ -59,23 +78,13 @@ export function validateTaskInput(value: unknown): TaskInput {
     errors.priority = 'priority must be High, Medium, or Low.';
   }
 
-  let dueDate: Date | undefined;
-  if (typeof body.dueDate === 'string') {
-    const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(body.dueDate);
-    if (match) {
-      const day = Number(match[1]);
-      const month = Number(match[2]);
-      const year = Number(match[3]);
-      const parsedDate = new Date(0);
-      parsedDate.setUTCHours(0, 0, 0, 0);
-      parsedDate.setUTCFullYear(year, month - 1, day);
-      if (year > 0 && parsedDate.getUTCFullYear() === year && parsedDate.getUTCMonth() === month - 1 && parsedDate.getUTCDate() === day) {
-        dueDate = parsedDate;
-      }
-    }
+  const dueDate = parseTaskDate(body.dueDate);
+  const startDate = parseTaskDate(body.startDate);
+  if (body.startDate !== undefined && body.startDate !== null && body.startDate !== '' && !startDate) {
+    errors.startDate = 'startDate must be a valid date in DD-MM-YYYY format.';
   }
   if (!dueDate) errors.dueDate = 'dueDate must be a valid date in DD-MM-YYYY format.';
 
   if (Object.keys(errors).length || !projectId || !dueDate) throw new HttpError(400, 'Validation failed', errors);
-  return { title, description, projectId, teamId, employeeId, priority: priority as TaskPriority, dueDate, status: status as TaskStatus };
+  return { title, description, projectId, teamId, employeeId, priority: priority as TaskPriority, dueDate, status: status as TaskStatus, ...(startDate ? { startDate } : {}) };
 }

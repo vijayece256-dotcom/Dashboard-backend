@@ -12,9 +12,11 @@ export interface Task {
   teamId: Types.ObjectId;
   reporterId: Types.ObjectId;
   priority: TaskPriority;
+  startDate?: Date;
   dueDate: Date;
   employeeId?: Types.ObjectId;
   status: TaskStatus;
+  completedAt?: Date;
 }
 
 const taskSchema = new Schema<Task>({
@@ -25,9 +27,11 @@ const taskSchema = new Schema<Task>({
   teamId: { type: Schema.Types.ObjectId, ref: 'tl_team', required: true },
   reporterId: { type: Schema.Types.ObjectId, ref: 'tl_customer', required: true, immutable: true },
   priority: { type: String, enum: ['High', 'Medium', 'Low'], required: true },
+  startDate: { type: Date },
   dueDate: { type: Date, required: true },
   employeeId: { type: Schema.Types.ObjectId, ref: 'tl_customer' },
   status: { type: String, enum: ['New', 'InProgress', 'Completed', 'OnHold'], default: 'New', required: true },
+  completedAt: { type: Date },
 }, { timestamps: true, versionKey: false });
 
 taskSchema.index({ taskTicketId: 1 }, { unique: true, sparse: true });

@@ -16,7 +16,7 @@ export interface ProjectInput {
   description?: string;
 }
 
-const statuses: ProjectStatus[] = ['Upcoming', 'InProgress', 'Completed', 'OnHold'];
+export const projectStatuses: ProjectStatus[] = ['New', 'Upcoming', 'InProgress', 'Completed', 'OnHold'];
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -89,8 +89,8 @@ export function validateProjectInput(value: unknown): ProjectInput {
   const status = body.status === undefined || body.status === null || body.status === ''
     ? 'Upcoming'
     : body.status;
-  if (typeof status !== 'string' || !statuses.includes(status as ProjectStatus)) {
-    errors.status = 'status must be Upcoming, InProgress, Completed, or OnHold.';
+  if (typeof status !== 'string' || !projectStatuses.includes(status as ProjectStatus)) {
+    errors.status = 'status must be New, Upcoming, InProgress, Completed, or OnHold.';
   }
 
   const employeesValue = body.assignedEmployees;

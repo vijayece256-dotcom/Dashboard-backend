@@ -1,6 +1,6 @@
 import { Schema, model, Types } from 'mongoose';
 
-export type ProjectStatus = 'Upcoming' | 'InProgress' | 'Completed' | 'OnHold';
+export type ProjectStatus = 'New' | 'Upcoming' | 'InProgress' | 'Completed' | 'OnHold';
 
 export interface Project {
   projectID: string;
@@ -27,7 +27,7 @@ const projectSchema = new Schema<Project>({
   startDate: { type: Date },
   expectedEndDate: { type: Date },
   assignedEmployees: [{ type: Schema.Types.ObjectId, ref: 'tl_customer' }],
-  status: { type: String, enum: ['Upcoming', 'InProgress', 'Completed', 'OnHold'], default: 'Upcoming', required: true },
+  status: { type: String, enum: ['New', 'Upcoming', 'InProgress', 'Completed', 'OnHold'], default: 'Upcoming', required: true },
   statusReason: { type: String, trim: true, maxlength: 10000 },
   description: { type: String, trim: true, maxlength: 10000 },
 }, { timestamps: true, versionKey: false });

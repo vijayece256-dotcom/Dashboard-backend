@@ -1,7 +1,7 @@
 import { Response } from 'express';
 
 type NotificationEvent = Record<string, unknown> & { _id?: unknown };
-type NotificationListener = (notification: NotificationEvent) => void;
+type NotificationListener = (notification?: NotificationEvent) => void;
 
 const listenersByRecipient = new Map<string, Set<NotificationListener>>();
 
@@ -17,6 +17,10 @@ export function subscribeToNotifications(recipientId: string, listener: Notifica
 
 export function publishNotification(recipientId: string, notification: NotificationEvent): void {
   listenersByRecipient.get(recipientId)?.forEach((listener) => listener(notification));
+}
+
+export function publishUnreadCountChange(recipientId: string): void {
+  listenersByRecipient.get(recipientId)?.forEach((listener) => listener());
 }
 
 export function writeNotificationEvent(res: Response, notification: NotificationEvent): void {

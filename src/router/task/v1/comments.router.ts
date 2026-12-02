@@ -4,15 +4,16 @@ import { HttpError } from '../../../middlewares/error';
 import { TaskCommentModel } from '../../../models/task-comment.model';
 import { TaskModel } from '../../../models/task.model';
 import { activityRoleLabel, recordActivity } from '../../../services/project-activity.service';
+import { notifyTaskReporter } from '../../../services/task-notification.service';
 import { validateCommentInput } from '../../../validations/project-comment.validation';
-import { notifyCommentMentions, validateCommentMentions } from '../../../services/comment-notification.service';
+import { notifyCommentChange, validateCommentMentions } from '../../../services/comment-notification.service';
 
 const router = Router({ mergeParams: true });
 
 async function findTask(taskId: string) {
   const task = isValidObjectId(taskId)
-    ? await TaskModel.findById(taskId).select('_id taskTicketId').lean()
-    : await TaskModel.findOne({ taskTicketId: taskId }).select('_id taskTicketId').lean();
+    ? await TaskModel.findById(taskId).select('_id taskTicketId reporterId projectId teamId').lean()
+    : await TaskModel.findOne({ taskTicketId: taskId }).select('_id taskTicketId reporterId projectId teamId').lean();
   if (!task) throw new HttpError(404, 'Task not found');
   return task;
 }
@@ -40,7 +41,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
     const actor = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
     await validateCommentMentions(mentions, actor.customerId);
     const comment = await TaskCommentModel.create({ taskId: task._id, employeeId: actor.customerId, comments });
-    await notifyCommentMentions({ mentions, actorId: actor.customerId, targetType: 'task', targetId: task._id, commentId: comment._id, targetLabel: task.taskTicketId });
+    await notifyCommentChange({ mentions, actorId: actor.customerId, targetType: 'task', targetId: task._id, commentId: comment._id, targetLabel: task.taskTicketId, action: 'added', projectId: task.projectId, teamId: task.teamId, reporterId: task.reporterId });
     await recordActivity({
       type: 'task', taskId: task._id, actorId: actor.customerId, actorRole: actor.userType,
       action: 'TASK_COMMENT_ADDED', message: `${activityRoleLabel(actor.userType)} added a comment to ${task.taskTicketId}`,
@@ -74,7 +75,9 @@ router.put('/:commentId', async (req: Request, res: Response, next: NextFunction
       { $set: { comments } }, { new: true, runValidators: true },
     ).populate('employeeId', 'firstname lastname').lean();
     if (!comment) throw new HttpError(404, 'Comment not found for this task');
-    await notifyCommentMentions({ mentions: newMentions, actorId: actor.customerId, targetType: 'task', targetId: task._id, commentId: new Types.ObjectId(req.params.commentId), targetLabel: task.taskTicketId });
+    if (previous.comments !== comments || newMentions.length) {
+      await notifyCommentChange({ mentions: newMentions, actorId: actor.customerId, targetType: 'task', targetId: task._id, commentId: new Types.ObjectId(req.params.commentId), targetLabel: task.taskTicketId, action: 'edited', projectId: task.projectId, teamId: task.teamId, reporterId: task.reporterId });
+    }
     await recordActivity({
       type: 'task', taskId: task._id, actorId: actor.customerId, actorRole: actor.userType,
       action: 'TASK_COMMENT_UPDATED', message: `${activityRoleLabel(actor.userType)} edited a comment on ${task.taskTicketId}`,
@@ -93,6 +96,7 @@ router.delete('/:commentId', async (req: Request, res: Response, next: NextFunct
       _id: req.params.commentId, taskId: task._id, employeeId: new Types.ObjectId(actor.customerId),
     }).select('comments').lean();
     if (!comment) throw new HttpError(404, 'Comment not found for this task');
+    await notifyTaskReporter(task, actor.customerId, 'TASK_COMMENT_CHANGED', 'had a comment deleted');
     await recordActivity({
       type: 'task', taskId: task._id, actorId: actor.customerId, actorRole: actor.userType,
       action: 'TASK_COMMENT_DELETED', message: `${activityRoleLabel(actor.userType)} deleted a comment on ${task.taskTicketId}`,

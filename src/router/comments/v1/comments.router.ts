@@ -6,7 +6,8 @@ import { ProjectModel } from '../../../models/project.model';
 import { TaskCommentModel } from '../../../models/task-comment.model';
 import { TaskModel } from '../../../models/task.model';
 import { activityRoleLabel, recordActivity, recordProjectActivity } from '../../../services/project-activity.service';
-import { notifyCommentMentions, validateCommentMentions } from '../../../services/comment-notification.service';
+import { notifyCommentChange, validateCommentMentions } from '../../../services/comment-notification.service';
+import { notifyTaskReporter } from '../../../services/task-notification.service';
 import { validateCommentInput } from '../../../validations/project-comment.validation';
 
 const router = Router();
@@ -14,7 +15,7 @@ const employeeProjection = 'firstname lastname emailaddress';
 
 type CommentTarget =
   | { type: 'project'; id: Types.ObjectId; projectID: string }
-  | { type: 'task'; id: Types.ObjectId; taskTicketId: string };
+  | { type: 'task'; id: Types.ObjectId; taskTicketId: string; reporterId: Types.ObjectId; projectId: Types.ObjectId; teamId: Types.ObjectId };
 
 async function resolveTarget(req: Request): Promise<CommentTarget> {
   const type = req.query.type;
@@ -42,10 +43,10 @@ async function resolveTarget(req: Request): Promise<CommentTarget> {
     throw new HttpError(400, 'taskId must be a task MongoDB ID or task ticket ID.');
   }
   const task = isValidObjectId(taskId)
-    ? await TaskModel.findById(taskId).select('_id taskTicketId').lean()
-    : await TaskModel.findOne({ taskTicketId: taskId }).select('_id taskTicketId').lean();
+    ? await TaskModel.findById(taskId).select('_id taskTicketId reporterId projectId teamId').lean()
+    : await TaskModel.findOne({ taskTicketId: taskId }).select('_id taskTicketId reporterId projectId teamId').lean();
   if (!task) throw new HttpError(404, 'Task not found');
-  return { type, id: task._id, taskTicketId: task.taskTicketId };
+  return { type, id: task._id, taskTicketId: task.taskTicketId, reporterId: task.reporterId, projectId: task.projectId, teamId: task.teamId };
 }
 
 function commentIdFrom(req: Request): string {
@@ -120,7 +121,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
     const commentId = target.type === 'project'
       ? (await ProjectCommentModel.create({ projectId: target.id, employeeId: actor.customerId, comments }))._id
       : (await TaskCommentModel.create({ taskId: target.id, employeeId: actor.customerId, comments }))._id;
-    await notifyCommentMentions({ mentions, actorId: actor.customerId, targetType: target.type, targetId: target.id, commentId, targetLabel: target.type === 'project' ? target.projectID : target.taskTicketId });
+    await notifyCommentChange({ mentions, actorId: actor.customerId, targetType: target.type, targetId: target.id, commentId, targetLabel: target.type === 'project' ? target.projectID : target.taskTicketId, action: 'added', ...(target.type === 'task' ? { projectId: target.projectId, teamId: target.teamId, reporterId: target.reporterId } : {}) });
     await recordCommentActivity(target, actor, 'added', comments);
     const populated = target.type === 'project'
       ? await ProjectCommentModel.findById(commentId).populate('employeeId', employeeProjection).lean()
@@ -148,7 +149,9 @@ async function updateComment(req: Request, res: Response, next: NextFunction) {
       ? await ProjectCommentModel.findOneAndUpdate({ _id: commentId, ...scope, employeeId: new Types.ObjectId(actor.customerId) }, { $set: { comments } }, { new: true, runValidators: true }).populate('employeeId', employeeProjection).lean()
       : await TaskCommentModel.findOneAndUpdate({ _id: commentId, ...scope, employeeId: new Types.ObjectId(actor.customerId) }, { $set: { comments } }, { new: true, runValidators: true }).populate('employeeId', employeeProjection).lean();
     if (!comment) throw new HttpError(404, 'Comment not found for this target or the current user is not its author.');
-    await notifyCommentMentions({ mentions: newMentions, actorId: actor.customerId, targetType: target.type, targetId: target.id, commentId: new Types.ObjectId(commentId), targetLabel: target.type === 'project' ? target.projectID : target.taskTicketId });
+    if (previous.comments !== comments || newMentions.length) {
+      await notifyCommentChange({ mentions: newMentions, actorId: actor.customerId, targetType: target.type, targetId: target.id, commentId: new Types.ObjectId(commentId), targetLabel: target.type === 'project' ? target.projectID : target.taskTicketId, action: 'edited', ...(target.type === 'task' ? { projectId: target.projectId, teamId: target.teamId, reporterId: target.reporterId } : {}) });
+    }
     await recordCommentActivity(target, actor, 'edited', comments);
     res.status(200).json(presentComment(comment));
   } catch (error) { next(error); }
@@ -164,6 +167,9 @@ async function deleteComment(req: Request, res: Response, next: NextFunction) {
       ? await ProjectCommentModel.findOneAndDelete({ _id: commentId, ...scope, employeeId: new Types.ObjectId(actor.customerId) }).select('_id comments').lean()
       : await TaskCommentModel.findOneAndDelete({ _id: commentId, ...scope, employeeId: new Types.ObjectId(actor.customerId) }).select('_id comments').lean();
     if (!comment) throw new HttpError(404, 'Comment not found for this target or the current user is not its author.');
+    if (target.type === 'task') {
+      await notifyTaskReporter({ ...target, _id: target.id }, actor.customerId, 'TASK_COMMENT_CHANGED', 'had a comment deleted');
+    }
     await recordCommentActivity(target, actor, 'deleted', comment.comments);
     res.status(200).json({ message: 'Comment deleted successfully' });
   } catch (error) { next(error); }

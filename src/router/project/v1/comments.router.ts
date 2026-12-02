@@ -4,7 +4,7 @@ import { HttpError } from '../../../middlewares/error';
 import { ProjectCommentModel } from '../../../models/project-comment.model';
 import { ProjectModel } from '../../../models/project.model';
 import { activityRoleLabel, recordProjectActivity } from '../../../services/project-activity.service';
-import { notifyCommentMentions, validateCommentMentions } from '../../../services/comment-notification.service';
+import { notifyCommentChange, validateCommentMentions } from '../../../services/comment-notification.service';
 import { validateCommentInput } from '../../../validations/project-comment.validation';
 
 const router = Router({ mergeParams: true });
@@ -44,7 +44,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
       employeeId: res.locals.auth.customerId,
       comments,
     });
-    await notifyCommentMentions({ mentions, actorId: res.locals.auth.customerId, targetType: 'project', targetId: project._id, commentId: comment._id, targetLabel: project.projectID });
+    await notifyCommentChange({ mentions, actorId: res.locals.auth.customerId, targetType: 'project', targetId: project._id, commentId: comment._id, targetLabel: project.projectID, action: 'added' });
     const actor = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
     await recordProjectActivity({
       projectId: project._id,
@@ -92,7 +92,9 @@ router.put('/:commentId', async (req: Request, res: Response, next: NextFunction
       { new: true, runValidators: true },
     ).populate('employeeId', employeeProjection).lean();
     if (!comment) throw new HttpError(404, 'Comment not found for this project');
-    await notifyCommentMentions({ mentions: newMentions, actorId, targetType: 'project', targetId: project._id, commentId: new Types.ObjectId(req.params.commentId), targetLabel: project.projectID });
+    if (previous.comments !== comments || newMentions.length) {
+      await notifyCommentChange({ mentions: newMentions, actorId, targetType: 'project', targetId: project._id, commentId: new Types.ObjectId(req.params.commentId), targetLabel: project.projectID, action: 'edited' });
+    }
     const actor = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
     await recordProjectActivity({
       projectId: project._id,

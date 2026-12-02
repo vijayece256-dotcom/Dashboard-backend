@@ -18,6 +18,7 @@ import taskRouter from './task/v1/task.router';
 import taskCommentsRouter from './task/v1/comments.router';
 import commentsRouter from './comments/v1/comments.router';
 import notificationRouter from './notification/v1/notification.router';
+import analyticsRouter from './analytics/v1/analytics.router';
 import { authenticate } from '../middlewares/authenticate';
 import { requireAdmin } from '../middlewares/require-admin';
 import { requireRoles } from '../middlewares/require-roles';
@@ -34,10 +35,11 @@ router.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerDocument, {
 }));
 
 router.use('/v1/auth', authRouter);
+router.use('/v1/analytics', authenticate, analyticsRouter);
 router.use('/v1/comments', authenticate, requireRoles('admin', 'employee'), commentsRouter);
 router.use('/v1/notifications', authenticate, requireRoles('admin', 'employee'), notificationRouter);
 router.use('/v1/employee/mention-search', authenticate, requireRoles('admin', 'employee'), employeeMentionSearchRouter);
-router.use('/v1/employee', authenticate, requireAdmin, employeeRouter);
+router.use('/v1/employee', authenticate, requireRoles('admin', 'employee'), employeeRouter);
 router.use('/v1/team/designation', authenticate, requireAdmin, designationRouter);
 router.use('/v1/team-designation', authenticate, requireAdmin, teamDesignationCreateRouter);
 router.use('/v1/team/:teamId/designation', authenticate, requireAdmin, teamDesignationRouter);
@@ -47,7 +49,7 @@ router.use('/v1/activity-history', authenticate, requireRoles('admin', 'employee
 router.use('/v1/project/:projectId/activities', authenticate, requireRoles('admin', 'employee'), legacyProjectActivityRouter);
 router.use('/v1/project/:projectId/activity', authenticate, requireRoles('admin', 'employee'), legacyProjectActivityRouter);
 router.use('/v1/project/:projectId/history', authenticate, requireRoles('admin', 'employee'), legacyProjectActivityRouter);
-router.use('/v1/project', authenticate, requireAdmin, projectRouter);
+router.use('/v1/project', authenticate, requireRoles('admin', 'employee'), projectRouter);
 router.use('/v1/feature', authenticate, requireAdmin, featureRouter);
 router.use('/v1/board', authenticate, requireRoles('admin', 'employee'), boardRouter);
 router.use('/v1/task/:taskId/comments', authenticate, requireRoles('admin', 'employee'), taskCommentsRouter);

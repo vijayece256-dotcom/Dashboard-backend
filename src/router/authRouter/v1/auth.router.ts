@@ -67,6 +67,7 @@ async function buildProfile(customer: Customer): Promise<Record<string, unknown>
   const featureNames = new Map(features.map((feature) => [feature.featureCode.toLocaleLowerCase(), feature.featureName]));
   return {
     userType: customer.userType,
+    isReportingManager: customer.isReportingManager === true,
     firstname: customer.firstname,
     lastname: customer.lastname,
     phonenumber: customer.phonenumber ?? null,

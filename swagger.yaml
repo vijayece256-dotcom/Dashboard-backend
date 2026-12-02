@@ -73,12 +73,12 @@ paths:
     get:
       tags: [Notifications]
       summary: Subscribe to real-time notifications
-      description: Opens an authenticated server-sent events stream. Recent notifications are sent on connect, followed by new notifications as they arrive. Use fetch streaming when sending a bearer token.
+      description: After login, use fetch streaming with the access token in the Authorization header. The server uses the signed-in account's MongoDB _id to replay recent unread notifications and send new notifications addressed to that account. The stream closes when the server detects that the session has expired or been revoked.
       security:
         - bearerAuth: []
       responses:
         '200':
-          description: Server-sent events. Each notification is sent as an event named notification.
+          description: Server-sent events. The notification event contains a notification. The unread-count event contains the current unreadCount (including zero) and is sent on connect, on new notifications, and when a notification is marked read.
           content:
             text/event-stream:
               schema:
@@ -193,10 +193,16 @@ paths:
     get:
       tags: [Employee]
       summary: List employees
-      description: Admin access is required. team, designation, and projectId filters are optional and ignored when empty. Set isAccountPage=true to return account fields. When false, omitted, or null, returns activeEmployee and newAccounts; newAccounts contains active records where isEmployee is false.
+      description: Admins can list employees. Active reporting managers can list employees on their own team with isReportingManager=false, isAccount=true, and isPermanentPassword=true. For managers, newAccounts is empty. team, designation, and projectId filters are optional and ignored when empty. Set isAccountPage=true to return account fields. When false, omitted, or null, returns activeEmployee and newAccounts; newAccounts contains active records where isEmployee is false.
       security:
         - bearerAuth: []
       parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Case-insensitive partial match on first name or last name.
         - name: team
           in: query
           required: false
@@ -235,7 +241,7 @@ paths:
         '401':
           description: Access token is missing, invalid, expired, or revoked.
         '403':
-          description: Admin access is required.
+          description: Admin or reporting manager access is required.
     post:
       tags: [Employee]
       summary: Create an employee
@@ -489,14 +495,62 @@ paths:
     get:
       tags: [Task]
       summary: List tasks grouped by team
-      description: Admins receive all tasks. Employees can set allTasks=true for project tasks or false to see tasks assigned directly to them.
+      description: Admins receive all tasks. Reporting managers receive tasks on projects assigned to them. By default, other employees receive tasks from their assigned projects and tasks assigned directly to them.
       security:
         - bearerAuth: []
       parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Case-insensitive partial match on the task title.
+        - name: employee
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Assignee MongoDB IDs. Accepts comma-separated or repeated values.
+        - name: departments
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Team MongoDB IDs. Accepts comma-separated or repeated values.
+        - name: projects
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Project codes or MongoDB IDs. Accepts comma-separated or repeated values.
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+          description: New, InProgress, OnHold, or Completed. Accepts comma-separated or repeated values and ignores case.
+        - name: priorities
+          in: query
+          required: false
+          schema:
+            type: string
+          description: High, Medium, or Low. Accepts comma-separated or repeated values and ignores case.
+        - name: fromDate
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Inclusive UTC due date in YYYY-MM-DD or DD-MM-YYYY.
+        - name: toDate
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Inclusive UTC due date in YYYY-MM-DD or DD-MM-YYYY.
         - name: allTasks
           in: query
           required: false
-          description: Employee filter only. true returns tasks for projects assigned to the employee; false or omitted returns tasks assigned directly to the employee.
+          description: Applies to employees who are not reporting managers. true returns tasks from assigned projects. false returns directly assigned tasks. Omit it to receive both.
           schema:
             type: boolean
             default: false
@@ -514,7 +568,7 @@ paths:
     post:
       tags: [Task]
       summary: Create a task
-      description: Admin access is required. Returns the full task list after creation.
+      description: Admins can create any task. Reporting managers can create tasks on assigned projects. The returned task list respects the caller’s access.
       parameters:
         - name: boardId
           in: query
@@ -543,12 +597,12 @@ paths:
         '401':
           description: Access token is missing, invalid, expired, or revoked.
         '403':
-          description: Admin access is required.
+          description: Admin or reporting manager access is required for the operation.
   /api/v1/task/{id}:
     get:
       tags: [Task]
       summary: Retrieve a task by ID
-      description: Admins can retrieve any task. Employees can retrieve tasks assigned to them or belonging to projects assigned to them. The id may be the MongoDB _id or generated taskTicketId.
+      description: Admins can retrieve any task. Reporting managers can retrieve tasks from assigned projects. Other employees can retrieve tasks assigned directly to them and tasks from their assigned projects. The id may be the MongoDB _id or generated taskTicketId.
       security:
         - bearerAuth: []
       parameters:
@@ -564,7 +618,31 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TaskBoardItem'
+                allOf:
+                  - $ref: '#/components/schemas/TaskBoardItem'
+                  - type: object
+                    required: [project]
+                    properties:
+                      employee:
+                        type: object
+                        properties:
+                          _id:
+                            type: string
+                            description: MongoDB ID of the assigned employee.
+                      project:
+                        type: object
+                        nullable: true
+                        required: [projectId, projectName, projectCode]
+                        properties:
+                          projectId:
+                            type: string
+                            description: MongoDB ID of the project.
+                          projectCode:
+                            type: string
+                            description: Server-generated project code.
+                            example: PRJ-1001
+                          projectName:
+                            type: string
         '400':
           description: Invalid task ID.
         '401':
@@ -576,7 +654,7 @@ paths:
     put:
       tags: [Task]
       summary: Update a task
-      description: Admin access is required. Returns the full task list after update.
+      description: Admins can update any task. Reporting managers need access to the current and destination projects. Employees can update their own tasks within the current project and team while retaining the assignment. The returned task list respects the caller’s access.
       security:
         - bearerAuth: []
       parameters:
@@ -604,13 +682,13 @@ paths:
         '401':
           description: Access token is missing, invalid, expired, or revoked.
         '403':
-          description: Admin access is required.
+          description: The signed-in user cannot perform this update.
         '404':
           description: Task not found.
     delete:
       tags: [Task]
       summary: Delete a task
-      description: Admin access is required. Deletes by MongoDB task _id and returns the updated task list.
+      description: Deletes by MongoDB task _id. Admins can delete any task. Reporting managers can delete tasks on assigned projects. The returned task list respects the caller’s access.
       security:
         - bearerAuth: []
       parameters:
@@ -644,14 +722,14 @@ paths:
         '401':
           description: Access token is missing, invalid, expired, or revoked.
         '403':
-          description: Admin access is required.
+          description: Admin or reporting manager access is required for the operation.
         '404':
           description: Task not found.
   /api/v1/board:
     get:
       tags: [Board]
       summary: List teams available on the board
-      description: Admins receive all active teams. Employees receive their assigned active team when it is active.
+      description: Admins receive all active teams. Employees receive their assigned active team. Employees who are not reporting managers also receive directly assigned projects.
       security:
         - bearerAuth: []
       responses:
@@ -673,6 +751,19 @@ paths:
                           type: string
                           pattern: '^[a-fA-F0-9]{24}$'
                         teamName:
+                          type: string
+                  projectBoardList:
+                    type: array
+                    description: Included for employees who are not reporting managers.
+                    items:
+                      type: object
+                      required: [_id, projectCode, projectName]
+                      properties:
+                        _id:
+                          type: string
+                        projectCode:
+                          type: string
+                        projectName:
                           type: string
         '401':
           description: Access token is missing, invalid, expired, revoked, or the customer record is unavailable.
@@ -1060,16 +1151,46 @@ paths:
     get:
       tags: [Project]
       summary: List projects
-      description: Admin access is required. Set isAnalytics=true to return the total project count and counts by status; otherwise returns the project list.
+      description: Admins receive all projects. Employees receive projects assigned directly to their account. Set isAnalytics=true for project counts within the same scope.
       security:
         - bearerAuth: []
       parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Case-insensitive partial match on projectName.
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Project status such as InProgress or Completed. Matching ignores case.
+        - name: team
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Team MongoDB ID or exact team name. Name matching ignores case.
+        - name: client
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Exact clientName match. Matching ignores case.
+        - name: owner
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Exact projectOwner match. Matching ignores case.
         - name: isAnalytics
           in: query
           required: false
           schema:
             type: boolean
-          description: When true, returns totalProject and counts for InProgress, OnHold, Completed, and Upcoming.
+          description: When true, returns totalProject and counts for New, InProgress, OnHold, Completed, and Upcoming.
       responses:
         '200':
           description: Project list or status analytics, depending on isAnalytics.
@@ -1080,15 +1201,15 @@ paths:
                   - $ref: '#/components/schemas/ProjectListResponse'
                   - $ref: '#/components/schemas/ProjectAnalytics'
         '400':
-          description: isAnalytics must be true or false.
+          description: Invalid project filter or isAnalytics value.
         '401':
           description: Access token is missing, invalid, expired, or revoked.
         '403':
-          description: Admin access is required.
+          description: Admin or employee access is required.
     post:
       tags: [Project]
       summary: Create a project
-      description: Admin access is required. projectID is generated by the server. projectName is unique without regard to letter case.
+      description: Admin access is required. projectID is generated by the server. projectName is unique without regard to letter case. Active reporting managers of selected teams and directly assigned employees receive a PROJECT_ASSIGNMENT notification. Active reporting managers from selected teams are automatically included in assignedEmployees.
       security:
         - bearerAuth: []
       requestBody:
@@ -1147,7 +1268,7 @@ paths:
     put:
       tags: [Project]
       summary: Edit a project
-      description: Admin access is required. projectID is immutable and generated by the server.
+      description: Admin access is required. projectID is immutable and generated by the server. Active reporting managers from selected teams are automatically included in assignedEmployees.
       security:
         - bearerAuth: []
       requestBody:
@@ -1181,7 +1302,7 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: Project deleted.
+          description: Project and its associated tasks deleted.
           content:
             application/json:
               schema:
@@ -1687,7 +1808,7 @@ components:
           description: MongoDB IDs of active employee accounts.
         status:
           type: string
-          enum: [Upcoming, InProgress, Completed, OnHold]
+          enum: [New, Upcoming, InProgress, Completed, OnHold]
           default: Upcoming
         description:
           type: string
@@ -1718,7 +1839,7 @@ components:
             $ref: '#/components/schemas/ProjectListItem'
     ProjectAnalytics:
       type: object
-      required: [totalProject, InProgress, OnHold, Completed, Upcoming, projects]
+      required: [totalProject, New, InProgress, OnHold, Completed, Upcoming, projects]
       properties:
         totalProject:
           type: integer
@@ -1727,6 +1848,8 @@ components:
         OnHold:
           type: integer
         Completed:
+          type: integer
+        New:
           type: integer
         Upcoming:
           type: integer
@@ -1762,7 +1885,7 @@ components:
           format: date-time
         status:
           type: string
-          enum: [Upcoming, InProgress, Completed, OnHold]
+          enum: [New, Upcoming, InProgress, Completed, OnHold]
     ProjectDetails:
       type: object
       required: [_id, projectID, projectName, projectOwner, team, assignedEmployees, status, createdAt, updatedAt]
@@ -1795,7 +1918,7 @@ components:
             type: string
         status:
           type: string
-          enum: [Upcoming, InProgress, Completed, OnHold]
+          enum: [New, Upcoming, InProgress, Completed, OnHold]
         description:
           type: string
         createdAt:
@@ -1837,6 +1960,9 @@ components:
         priority:
           type: string
           enum: [High, Medium, Low]
+        startDate:
+          type: string
+          description: Optional task start date in DD-MM-YYYY format.
         dueDate:
           type: string
           pattern: '^(0[1-9]|[12]\d|3[01])-(0[1-9]|1[0-2])-\d{4}$'
@@ -1888,7 +2014,7 @@ components:
           $ref: '#/components/schemas/TaskBoardItem'
     TaskBoardItem:
       type: object
-      required: [_id, taskId, teamId, title, description, priority, dueDate, reporterDetails, employee]
+      required: [_id, taskId, teamId, title, description, priority, status, dueDate, reporterDetails, employee]
       properties:
         _id:
           type: string
@@ -1897,6 +2023,10 @@ components:
           type: string
           description: The taskTicketId value.
           pattern: '^B[A-Z]+-\d+$'
+        projectCode:
+          type: string
+          nullable: true
+          description: Project code included in the task list.
         teamId:
           type: string
           pattern: '^[a-fA-F0-9]{24}$'
@@ -1907,6 +2037,12 @@ components:
         priority:
           type: string
           enum: [High, Medium, Low]
+        startDate:
+          type: string
+          format: date-time
+        status:
+          type: string
+          enum: [New, InProgress, Completed, OnHold]
         dueDate:
           type: string
           format: date-time
@@ -2178,8 +2314,13 @@ components:
           format: date-time
     EmployeeListItem:
       type: object
-      required: [employeeCode, firstname, lastname, team, designation, isStatus, email]
+      required: [employeeCode, firstname, lastname, team, designation, isStatus, email, projectList]
       properties:
+        projectList:
+          type: array
+          description: Project codes assigned to this employee.
+          items:
+            type: string
         employeeCode:
           type: string
         firstname:
@@ -2209,8 +2350,13 @@ components:
               type: string
     NewAccountListItem:
       type: object
-      required: [_id, firstname, lastname, email]
+      required: [_id, firstname, lastname, email, projectList]
       properties:
+        projectList:
+          type: array
+          description: Project codes assigned to this employee.
+          items:
+            type: string
         _id:
           type: string
           pattern: '^[a-fA-F0-9]{24}$'
@@ -2235,8 +2381,13 @@ components:
             $ref: '#/components/schemas/NewAccountListItem'
     EmployeeAccountListItem:
       type: object
-      required: [_id, firstName, lastname, email, designation, isActive, isPermanentPassword, featureAccess]
+      required: [_id, firstName, lastname, email, designation, isActive, isPermanentPassword, featureAccess, projectList]
       properties:
+        projectList:
+          type: array
+          description: Project codes assigned to this employee.
+          items:
+            type: string
         _id:
           type: string
           pattern: '^[a-fA-F0-9]{24}$'
@@ -2314,8 +2465,10 @@ components:
               $ref: '#/components/schemas/LoginProfile'
     LoginProfile:
       type: object
-      required: [userType, firstname, lastname, phonenumber, email, team, designation, featureAccess]
+      required: [userType, isReportingManager, firstname, lastname, phonenumber, email, team, designation, featureAccess]
       properties:
+        isReportingManager:
+          type: boolean
         userType:
           type: string
           enum: [admin, employee]

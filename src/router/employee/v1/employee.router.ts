@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { isValidObjectId, Types } from 'mongoose';
 import { HttpError } from '../../../middlewares/error';
+import { requireAdmin } from '../../../middlewares/require-admin';
 import { Customer, CustomerModel } from '../../../models/customer.model';
 import { DesignationModel } from '../../../models/designation.model';
 import { FeatureModel } from '../../../models/feature.model';
@@ -13,7 +14,7 @@ import { validateEmployeeInput } from '../../../validations/employee.validation'
 
 const router = Router();
 
-router.get('/manager', async (req: Request, res: Response, next: NextFunction) => {
+router.get('/manager', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const teamIdValue = req.query.teamId;
     if (teamIdValue !== undefined && typeof teamIdValue !== 'string') {
@@ -99,7 +100,7 @@ function withoutPassword(employee: { toObject: () => object }): Record<string, u
   return result;
 }
 
-router.post('/', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const input = validateEmployeeInput(req.body, true);
     await validateReferences(input.teamId, input.designationId);
@@ -119,6 +120,16 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
 
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const auth = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
+    const manager = auth.userType === 'employee'
+      ? await CustomerModel.findOne({
+        _id: auth.customerId, userType: 'employee', isActive: true, isReportingManager: true,
+      }).select('teamId').lean()
+      : null;
+    if (auth.userType === 'employee' && !manager) {
+      throw new HttpError(403, 'Admin or reporting manager access is required');
+    }
+
     const queryString = (value: unknown, name: string): string | undefined => {
       if (value === undefined || value === null) return undefined;
       if (typeof value !== 'string') throw new HttpError(400, `${name} must be a single string value.`);
@@ -127,6 +138,8 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     const teamValue = queryString(req.query.team, 'team');
     const designationValue = queryString(req.query.designation, 'designation');
     const projectId = queryString(req.query.projectId, 'projectId');
+    const search = queryString(req.query.q, 'q');
+    const nameSearch = search ? new RegExp(search.replace(/[\|\\\{\}\(\)\[\]\^\$\+\*\?\.]/g, '\\$&'), 'i') : undefined;
 
     let matchingTeamIds: Types.ObjectId[] | undefined;
     if (teamValue) {
@@ -170,15 +183,29 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       null,
     ] };
     const sharedMatch = {
+      ...(nameSearch ? { $or: [{ firstname: nameSearch }, { lastname: nameSearch }] } : {}),
       userType: 'employee',
       ...(matchingTeamIds ? { teamId: { $in: matchingTeamIds } } : {}),
       ...(matchingDesignationIds ? { designationId: { $in: matchingDesignationIds } } : {}),
       ...(projectEmployeeIds ? { _id: { $in: projectEmployeeIds } } : {}),
     };
+    const projectLookup = { $lookup: {
+      from: ProjectModel.collection.name,
+      localField: '_id',
+      foreignField: 'assignedEmployees',
+      as: 'assignedProjects',
+    } };
+    const projectList = '$assignedProjects.projectID';
     const employees = await CustomerModel.aggregate([
       { $match: {
         ...sharedMatch,
-        ...(isAccountPage ? {} : { isEmployee: true }),
+        ...(isAccountPage || manager ? {} : { isEmployee: true }),
+        ...(manager ? {
+          $and: [{ teamId: { $in: manager.teamId ? [manager.teamId] : [] } }],
+          isReportingManager: false,
+          isAccount: true,
+          isPermanentPassword: true,
+        } : {}),
       } },
       { $lookup: {
         from: TeamModel.collection.name,
@@ -200,7 +227,9 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
         foreignField: 'featureCode',
         as: 'features',
       } },
+      projectLookup,
       { $project: isAccountPage ? {
+        projectList,
         _id: 1,
         firstName: '$firstname',
         lastname: '$lastname',
@@ -219,6 +248,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       } : {
         _id: 1,
         employeeCode: '$username',
+        projectList,
         firstname: '$firstname',
         lastname: '$lastname',
         team: teamProjection,
@@ -233,9 +263,11 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       res.status(200).json(employees);
       return;
     }
-    const newAccounts = await CustomerModel.aggregate([
+    const newAccounts = manager ? [] : await CustomerModel.aggregate([
       { $match: { ...sharedMatch, isEmployee: false, isActive: true } },
+      projectLookup,
       { $project: {
+        projectList,
         _id: 1,
         firstname: '$firstname',
         lastname: '$lastname',
@@ -247,7 +279,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   } catch (error) { next(error); }
 });
 
-router.get('/:employeeId', async (req: Request, res: Response, next: NextFunction) => {
+router.get('/:employeeId', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const employeeId = validateEmployeeId(req.params.employeeId);
     const employee = await CustomerModel.findOne({ _id: employeeId, userType: 'employee' });
@@ -283,7 +315,7 @@ router.get('/:employeeId', async (req: Request, res: Response, next: NextFunctio
   } catch (error) { next(error); }
 });
 
-router.patch('/:employeeId/status', async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/:employeeId/status', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const employeeId = validateEmployeeId(req.params.employeeId);
     if (!req.body || typeof req.body.isActive !== 'boolean') {
@@ -299,7 +331,7 @@ router.patch('/:employeeId/status', async (req: Request, res: Response, next: Ne
   } catch (error) { next(error); }
 });
 
-router.put('/:employeeId', async (req: Request, res: Response, next: NextFunction) => {
+router.put('/:employeeId', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const employeeId = validateEmployeeId(req.params.employeeId);
     const input = validateEmployeeInput(req.body);
@@ -330,7 +362,7 @@ router.put('/:employeeId', async (req: Request, res: Response, next: NextFunctio
   } catch (error) { next(error); }
 });
 
-router.delete('/:employeeId', async (req: Request, res: Response, next: NextFunction) => {
+router.delete('/:employeeId', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const employeeId = validateEmployeeId(req.params.employeeId);
     const employee = await CustomerModel.findOne({ _id: employeeId, userType: 'employee' }).select('_id');

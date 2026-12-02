@@ -1,12 +1,15 @@
 import { NextFunction, Request, Response, Router } from 'express';
-import { isValidObjectId } from 'mongoose';
+import { FilterQuery, isValidObjectId, Types } from 'mongoose';
 import { HttpError } from '../../../middlewares/error';
+import { requireAdmin } from '../../../middlewares/require-admin';
 import { CustomerModel } from '../../../models/customer.model';
 import { ProjectCounterModel } from '../../../models/project-counter.model';
-import { ProjectModel } from '../../../models/project.model';
+import { Project, ProjectModel } from '../../../models/project.model';
+import { TaskModel } from '../../../models/task.model';
 import { TeamModel } from '../../../models/team.model';
 import { activityRoleLabel, recordProjectActivity, toActivityValue } from '../../../services/project-activity.service';
-import { ProjectInput, validateProjectInput } from '../../../validations/project.validation';
+import { notifyProjectAssignments } from '../../../services/project-notification.service';
+import { ProjectInput, projectStatuses, validateProjectInput } from '../../../validations/project.validation';
 
 const router = Router();
 const listFields = '_id projectID projectName clientName projectOwner teamId startDate expectedEndDate status';
@@ -66,6 +69,19 @@ async function validateReferences(input: ProjectInput): Promise<void> {
   if (Object.keys(errors).length) throw new HttpError(400, 'Invalid project references', errors);
 }
 
+async function includeTeamReportingManagers(input: ProjectInput): Promise<ProjectInput> {
+  const managers = await CustomerModel.find({
+    teamId: { $in: input.teamId },
+    userType: 'employee',
+    isActive: true,
+    isReportingManager: true,
+  }).select('_id').lean();
+
+  const assignedEmployees = new Map(input.assignedEmployees.map((id) => [id.toString(), id]));
+  for (const { _id } of managers) assignedEmployees.set(_id.toString(), _id);
+  return { ...input, assignedEmployees: [...assignedEmployees.values()] };
+}
+
 async function syncProjectTeams(projectID: string, teamIds: unknown[], previousTeamIds: unknown = []): Promise<void> {
   const currentIds = teamIds.map((id) => String(id));
   const previousIds = Array.isArray(previousTeamIds) ? previousTeamIds : previousTeamIds ? [previousTeamIds] : [];
@@ -82,11 +98,12 @@ function validateProjectId(id: string): void {
   if (!isValidObjectId(id)) throw new HttpError(400, 'Invalid project ID');
 }
 
-router.post('/', async (req: Request, res: Response, next: NextFunction) => {
+router.post('/', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const input = validateProjectInput(req.body);
     await validateReferences(input);
-    const project = await ProjectModel.create({ ...input, projectID: await nextProjectId() });
+    const projectInput = await includeTeamReportingManagers(input);
+    const project = await ProjectModel.create({ ...projectInput, projectID: await nextProjectId() });
     await syncProjectTeams(project.projectID, input.teamId);
     const actor = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
     await recordProjectActivity({
@@ -97,18 +114,20 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
       action: 'PROJECT_CREATED',
       message: `${activityRoleLabel(actor.userType)} created a project`,
     });
+    await notifyProjectAssignments(project, actor.customerId);
     res.status(201).json(project);
   } catch (error) { next(error); }
 });
 
-router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
+router.put('/:id', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     validateProjectId(req.params.id);
     const input = validateProjectInput(req.body);
     await validateReferences(input);
     const previousProject = await ProjectModel.findById(req.params.id).lean();
     if (!previousProject) throw new HttpError(404, 'Project not found');
-    const project = await ProjectModel.findByIdAndUpdate(req.params.id, input, {
+    const projectInput = await includeTeamReportingManagers(input);
+    const project = await ProjectModel.findByIdAndUpdate(req.params.id, projectInput, {
       new: true,
       runValidators: true,
     }).lean();
@@ -135,17 +154,53 @@ router.put('/:id', async (req: Request, res: Response, next: NextFunction) => {
   } catch (error) { next(error); }
 });
 
+function projectQueryParam(value: unknown, name: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') throw new HttpError(400, name + ' must be a single string value.');
+  return value.trim() || undefined;
+}
+
+function projectTextFilter(value: string, exact = false): RegExp {
+  const literal = value.replace(/[\|\\\{\}\(\)\[\]\^\$\+\*\?\.]/g, '\\$&');
+  return new RegExp(exact ? '^' + literal + '$' : literal, 'i');
+}
+
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
+    const auth = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
+    const filter: FilterQuery<Project> = auth.userType === 'employee'
+      ? { assignedEmployees: new Types.ObjectId(auth.customerId) }
+      : {};
+    const search = projectQueryParam(req.query.q, 'q');
+    const status = projectQueryParam(req.query.status, 'status');
+    const team = projectQueryParam(req.query.team, 'team');
+    const client = projectQueryParam(req.query.client, 'client');
+    const owner = projectQueryParam(req.query.owner, 'owner');
+    if (search) filter.projectName = projectTextFilter(search);
+    if (client) filter.clientName = projectTextFilter(client, true);
+    if (owner) filter.projectOwner = projectTextFilter(owner, true);
+    if (status) {
+      const matchedStatus = projectStatuses.find((value) => value.toLowerCase() === status.toLowerCase());
+      if (!matchedStatus) throw new HttpError(400, 'Invalid project status.');
+      filter.status = matchedStatus;
+    }
+    if (team) {
+      const teamByName = { teamName: projectTextFilter(team, true) };
+      const teamFilter = isValidObjectId(team)
+        ? { $or: [{ _id: new Types.ObjectId(team) }, teamByName] }
+        : teamByName;
+      const teams = await TeamModel.find(teamFilter).select('_id').lean();
+      filter.teamId = { $in: teams.map(({ _id }) => _id) };
+    }
     const analyticsValue = req.query.isAnalytics;
     if (analyticsValue !== undefined && analyticsValue !== 'true' && analyticsValue !== 'false') {
       throw new HttpError(400, 'isAnalytics must be true or false.');
     }
     if (analyticsValue === 'true') {
       const [totalProject, statusCounts, projects] = await Promise.all([
-        ProjectModel.countDocuments(),
-        ProjectModel.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
-        ProjectModel.find()
+        ProjectModel.countDocuments(filter),
+        ProjectModel.aggregate([{ $match: filter }, { $group: { _id: '$status', count: { $sum: 1 } } }]),
+        ProjectModel.find(filter)
           .select(listFields)
           .populate('teamId', 'teamName')
           .sort({ projectID: 1 })
@@ -157,12 +212,13 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
         InProgress: counts.get('InProgress') ?? 0,
         OnHold: counts.get('OnHold') ?? 0,
         Completed: counts.get('Completed') ?? 0,
+        New: counts.get('New') ?? 0,
         Upcoming: counts.get('Upcoming') ?? 0,
         projects: projects.map(withTeamObject),
       });
       return;
     }
-    const projects = await ProjectModel.find()
+    const projects = await ProjectModel.find(filter)
       .select(listFields)
       .populate('teamId', 'teamName')
       .sort({ projectID: 1 })
@@ -171,7 +227,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   } catch (error) { next(error); }
 });
 
-router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
+router.get('/:id', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     validateProjectId(req.params.id);
     const project = await ProjectModel.findById(req.params.id)
@@ -182,10 +238,14 @@ router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
   } catch (error) { next(error); }
 });
 
-router.delete('/:id', async (req: Request, res: Response, next: NextFunction) => {
+router.delete('/:id', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     validateProjectId(req.params.id);
-    const project = await ProjectModel.findByIdAndDelete(req.params.id).lean();
+    const existingProject = await ProjectModel.findById(req.params.id).select('_id').lean();
+    if (!existingProject) throw new HttpError(404, 'Project not found');
+
+    await TaskModel.deleteMany({ projectId: existingProject._id });
+    const project = await ProjectModel.findByIdAndDelete(existingProject._id).lean();
     if (!project) throw new HttpError(404, 'Project not found');
     const actor = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
     await recordProjectActivity({
