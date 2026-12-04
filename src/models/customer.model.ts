@@ -7,6 +7,7 @@ export interface Customer {
   firstname: string;
   lastname: string;
   phonenumber?: string;
+  phonenumber2?: string | null;
   emailaddress: string;
   password: string;
   isPermanentPassword: boolean;
@@ -26,6 +27,7 @@ const customerSchema = new Schema<Customer>({
   firstname: { type: String, required: true, trim: true, minlength: 1, maxlength: 50, match: /^[A-Za-z]+$/ },
   lastname: { type: String, required: true, trim: true, minlength: 1, maxlength: 50, match: /^[A-Za-z]+$/ },
   phonenumber: { type: String, match: /^\d{1,10}$/, unique: true, sparse: true },
+  phonenumber2: { type: String, match: /^\d{1,10}$/ },
   emailaddress: { type: String, required: true, lowercase: true, trim: true, maxlength: 254, match: /^[A-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}$/i, unique: true },
   password: { type: String, required: true, select: false },
   isPermanentPassword: { type: Boolean, required: true, default: false },

@@ -226,7 +226,7 @@ paths:
           required: false
           schema:
             type: boolean
-          description: When true, returns account fields. When false, omitted, or null, returns activeEmployee using employee list fields plus newAccounts with _id, firstname, lastname, email, projectList, and featureAccess. In both formats, featureAccess contains feature names.
+          description: When true, returns account fields. When false, omitted, or null, returns activeEmployee using employee list fields plus newAccounts with _id, firstname, lastname, and email.
       responses:
         '200':
           description: Employee list.
@@ -293,11 +293,11 @@ paths:
         - bearerAuth: []
       responses:
         '200':
-          description: Employee returned.
+          description: Employee details including feature names, the second phone number, and the reporting manager when assigned.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EmployeeWriteResponse'
+                $ref: '#/components/schemas/EmployeeDetailsResponse'
         '400':
           description: Invalid employee ID.
         '401':
@@ -2213,6 +2213,11 @@ components:
           pattern: '^\d{1,10}$'
           description: Send as a string to preserve leading zeroes.
           example: '0123456789'
+        phonenumber2:
+          type: string
+          nullable: true
+          pattern: '^\d{1,10}$'
+          description: Optional second phone number. Use null to clear it.
         emailaddress:
           type: string
           format: email
@@ -2314,15 +2319,38 @@ components:
         updatedAt:
           type: string
           format: date-time
+    EmployeeDetailsResponse:
+      allOf:
+        - $ref: '#/components/schemas/EmployeeWriteResponse'
+        - type: object
+          required: [featureAccess, phonenumber2, isReportingManager, manager]
+          properties:
+            featureAccess:
+              type: array
+              items:
+                type: string
+              description: Feature names corresponding to the employee's feature codes.
+            phonenumber2:
+              type: string
+              nullable: true
+            isReportingManager:
+              type: boolean
+            manager:
+              type: object
+              nullable: true
+              required: [first_name, lastName, code]
+              properties:
+                first_name:
+                  type: string
+                lastName:
+                  type: string
+                code:
+                  type: string
+                  nullable: true
     EmployeeListItem:
       type: object
-      required: [employeeCode, firstname, lastname, team, designation, isStatus, email, projectList, featureAccess]
+      required: [employeeCode, firstname, lastname, team, designation, isStatus, email, projectList]
       properties:
-        featureAccess:
-          type: array
-          items:
-            type: string
-          description: Feature names corresponding to the employee's feature codes.
         projectList:
           type: array
           description: Project codes assigned to this employee.
@@ -2357,13 +2385,8 @@ components:
               type: string
     NewAccountListItem:
       type: object
-      required: [_id, firstname, lastname, email, projectList, featureAccess]
+      required: [_id, firstname, lastname, email, projectList]
       properties:
-        featureAccess:
-          type: array
-          items:
-            type: string
-          description: Feature names corresponding to the employee's feature codes.
         projectList:
           type: array
           description: Project codes assigned to this employee.

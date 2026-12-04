@@ -6,6 +6,7 @@ export interface EmployeeInput {
   firstname: string;
   lastname: string;
   phonenumber?: string;
+  phonenumber2?: string | null;
   emailaddress: string;
   password?: string;
   userType: 'employee';
@@ -41,6 +42,14 @@ export function validateEmployeeInput(value: unknown, requirePassword = false): 
   const emailaddress = typeof body.emailaddress === 'string' ? body.emailaddress.trim().toLowerCase() : '';
   const hasPhoneNumber = body.phonenumber !== undefined && body.phonenumber !== null && body.phonenumber !== '';
   const phonenumber = typeof body.phonenumber === 'string' || typeof body.phonenumber === 'number' ? String(body.phonenumber) : '';
+  const secondPhone = body.phonenumber2;
+  const phonenumber2 = secondPhone === null || secondPhone === '' ? null
+    : typeof secondPhone === 'string' || (typeof secondPhone === 'number' && Number.isSafeInteger(secondPhone))
+      ? String(secondPhone)
+      : undefined;
+  if (secondPhone !== undefined && phonenumber2 !== null && !/^\d{1,10}$/.test(phonenumber2 ?? '')) {
+    errors.phonenumber2 = 'Use 1–10 digits.';
+  }
   const password = typeof body.password === 'string' ? body.password : '';
   const teamId = body.teamId === undefined || body.teamId === null || body.teamId === ''
     ? undefined
@@ -100,6 +109,7 @@ export function validateEmployeeInput(value: unknown, requirePassword = false): 
     firstname,
     lastname,
     ...(hasPhoneNumber ? { phonenumber } : {}),
+    ...(phonenumber2 !== undefined ? { phonenumber2 } : {}),
     emailaddress,
     ...(password ? { password } : {}),
     userType: 'employee',

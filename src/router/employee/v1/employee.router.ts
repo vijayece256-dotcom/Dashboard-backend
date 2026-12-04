@@ -208,16 +208,6 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       foreignField: 'assignedEmployees',
       as: 'assignedProjects',
     } };
-    const featureLookup = { $lookup: {
-      from: FeatureModel.collection.name,
-      localField: 'featureAccess',
-      foreignField: 'featureCode',
-      as: 'features',
-    } };
-    const featureAccess = { $ifNull: [
-      { $map: { input: '$features', as: 'feature', in: '$$feature.featureName' } },
-      [],
-    ] };
     const projectList = '$assignedProjects.projectID';
     const employees = await CustomerModel.aggregate([
       { $match: {
@@ -244,7 +234,12 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
         as: 'designation',
       } },
       { $unwind: { path: '$designation', preserveNullAndEmptyArrays: true } },
-      featureLookup,
+      { $lookup: {
+        from: FeatureModel.collection.name,
+        localField: 'featureAccess',
+        foreignField: 'featureCode',
+        as: 'features',
+      } },
       projectLookup,
       { $project: isAccountPage ? {
         projectList,
@@ -259,12 +254,14 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
         ] },
         isActive: 1,
         isPermanentPassword: 1,
-        featureAccess,
+        featureAccess: { $ifNull: [
+          { $map: { input: '$features', as: 'feature', in: '$$feature.featureName' } },
+          [],
+        ] }
       } : {
         _id: 1,
         employeeCode: '$username',
         projectList,
-        featureAccess,
         firstname: '$firstname',
         lastname: '$lastname',
         team: teamProjection,
@@ -281,11 +278,9 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     }
     const newAccounts = manager ? [] : await CustomerModel.aggregate([
       { $match: { ...sharedMatch, isEmployee: false, isActive: true } },
-      featureLookup,
       projectLookup,
       { $project: {
         projectList,
-        featureAccess,
         _id: 1,
         firstname: '$firstname',
         lastname: '$lastname',
@@ -302,7 +297,9 @@ router.get('/:employeeId', async (req: Request, res: Response, next: NextFunctio
     const employeeId = validateEmployeeId(req.params.employeeId);
     const employee = await CustomerModel.findOne({ _id: employeeId, userType: 'employee' });
     if (!employee) throw new HttpError(404, 'Employee not found');
-    const [projectCounts, taskCounts] = await Promise.all([
+    const featureCodes = employee.featureAccess ?? [];
+    const isReportingManager = employee.isReportingManager === true;
+    const [projectCounts, taskCounts, features, manager] = await Promise.all([
       ProjectModel.aggregate([
         { $match: { assignedEmployees: employeeId } },
         { $group: { _id: '$status', count: { $sum: 1 } } },
@@ -311,11 +308,30 @@ router.get('/:employeeId', async (req: Request, res: Response, next: NextFunctio
         { $match: { employeeId } },
         { $group: { _id: '$status', count: { $sum: 1 } } },
       ]),
+      featureCodes.length
+        ? FeatureModel.find({ featureCode: { $in: featureCodes } })
+          .collation({ locale: 'en', strength: 2 }).select('featureCode featureName').lean()
+        : [],
+      !isReportingManager && employee.manager_id
+        ? CustomerModel.findById(employee.manager_id).select('firstname lastname username').lean()
+        : null,
     ]);
+    const featureNames = new Map(features.map(({ featureCode, featureName }) => [featureCode.toLowerCase(), featureName]));
     const projectsByStatus = Object.fromEntries(projectCounts.map(({ _id, count }) => [_id, count]));
     const tasksByStatus = Object.fromEntries(taskCounts.map(({ _id, count }) => [_id, count]));
     res.status(200).json({
       ...withoutPassword(employee),
+      phonenumber2: employee.phonenumber2 ?? null,
+      isReportingManager,
+      featureAccess: featureCodes.flatMap((code) => {
+        const name = featureNames.get(code.toLowerCase());
+        return name ? [name] : [];
+      }),
+      manager: manager ? {
+        first_name: manager.firstname,
+        lastName: manager.lastname,
+        code: manager.username ?? null,
+      } : null,
       project: {
         totalProject: projectCounts.reduce((total, { count }) => total + count, 0),
         InProgress: projectsByStatus.InProgress ?? 0,
@@ -360,6 +376,7 @@ router.put('/:employeeId', requireEmployeeWriteAccess, async (req: Request, res:
       firstname: input.firstname,
       lastname: input.lastname,
       phonenumber: input.phonenumber,
+      phonenumber2: input.phonenumber2,
       emailaddress: input.emailaddress,
       teamId: input.teamId,
       designationId: input.designationId,
