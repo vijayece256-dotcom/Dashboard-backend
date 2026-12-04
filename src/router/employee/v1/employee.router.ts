@@ -310,13 +310,13 @@ router.get('/:employeeId', async (req: Request, res: Response, next: NextFunctio
       ]),
       featureCodes.length
         ? FeatureModel.find({ featureCode: { $in: featureCodes } })
-          .collation({ locale: 'en', strength: 2 }).select('featureCode featureName').lean()
+          .collation({ locale: 'en', strength: 2 }).select('_id featureName featureCode').lean()
         : [],
       !isReportingManager && employee.manager_id
         ? CustomerModel.findById(employee.manager_id).select('firstname lastname username').lean()
         : null,
     ]);
-    const featureNames = new Map(features.map(({ featureCode, featureName }) => [featureCode.toLowerCase(), featureName]));
+    const featuresByCode = new Map(features.map((feature) => [feature.featureCode.toLowerCase(), feature]));
     const projectsByStatus = Object.fromEntries(projectCounts.map(({ _id, count }) => [_id, count]));
     const tasksByStatus = Object.fromEntries(taskCounts.map(({ _id, count }) => [_id, count]));
     res.status(200).json({
@@ -324,8 +324,8 @@ router.get('/:employeeId', async (req: Request, res: Response, next: NextFunctio
       phonenumber2: employee.phonenumber2 ?? null,
       isReportingManager,
       featureAccess: featureCodes.flatMap((code) => {
-        const name = featureNames.get(code.toLowerCase());
-        return name ? [name] : [];
+        const feature = featuresByCode.get(code.toLowerCase());
+        return feature ? [{ _id: feature._id, featureName: feature.featureName, featureCode: feature.featureCode }] : [];
       }),
       manager: manager ? {
         first_name: manager.firstname,
