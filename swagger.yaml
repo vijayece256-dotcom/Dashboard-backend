@@ -226,7 +226,7 @@ paths:
           required: false
           schema:
             type: boolean
-          description: When true, returns account fields. When false, omitted, or null, returns activeEmployee using employee list fields plus newAccounts with _id, firstname, lastname, and email.
+          description: When true, returns account fields. When false, omitted, or null, returns activeEmployee using employee list fields plus newAccounts with _id, firstname, lastname, email, projectList, and featureAccess. In both formats, featureAccess contains feature names.
       responses:
         '200':
           description: Employee list.
@@ -2316,8 +2316,13 @@ components:
           format: date-time
     EmployeeListItem:
       type: object
-      required: [employeeCode, firstname, lastname, team, designation, isStatus, email, projectList]
+      required: [employeeCode, firstname, lastname, team, designation, isStatus, email, projectList, featureAccess]
       properties:
+        featureAccess:
+          type: array
+          items:
+            type: string
+          description: Feature names corresponding to the employee's feature codes.
         projectList:
           type: array
           description: Project codes assigned to this employee.
@@ -2352,8 +2357,13 @@ components:
               type: string
     NewAccountListItem:
       type: object
-      required: [_id, firstname, lastname, email, projectList]
+      required: [_id, firstname, lastname, email, projectList, featureAccess]
       properties:
+        featureAccess:
+          type: array
+          items:
+            type: string
+          description: Feature names corresponding to the employee's feature codes.
         projectList:
           type: array
           description: Project codes assigned to this employee.

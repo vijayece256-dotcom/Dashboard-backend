@@ -208,6 +208,16 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
       foreignField: 'assignedEmployees',
       as: 'assignedProjects',
     } };
+    const featureLookup = { $lookup: {
+      from: FeatureModel.collection.name,
+      localField: 'featureAccess',
+      foreignField: 'featureCode',
+      as: 'features',
+    } };
+    const featureAccess = { $ifNull: [
+      { $map: { input: '$features', as: 'feature', in: '$$feature.featureName' } },
+      [],
+    ] };
     const projectList = '$assignedProjects.projectID';
     const employees = await CustomerModel.aggregate([
       { $match: {
@@ -234,12 +244,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
         as: 'designation',
       } },
       { $unwind: { path: '$designation', preserveNullAndEmptyArrays: true } },
-      { $lookup: {
-        from: FeatureModel.collection.name,
-        localField: 'featureAccess',
-        foreignField: 'featureCode',
-        as: 'features',
-      } },
+      featureLookup,
       projectLookup,
       { $project: isAccountPage ? {
         projectList,
@@ -254,14 +259,12 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
         ] },
         isActive: 1,
         isPermanentPassword: 1,
-        featureAccess: { $ifNull: [
-          { $map: { input: '$features', as: 'feature', in: '$$feature.featureName' } },
-          [],
-        ] }
+        featureAccess,
       } : {
         _id: 1,
         employeeCode: '$username',
         projectList,
+        featureAccess,
         firstname: '$firstname',
         lastname: '$lastname',
         team: teamProjection,
@@ -278,9 +281,11 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
     }
     const newAccounts = manager ? [] : await CustomerModel.aggregate([
       { $match: { ...sharedMatch, isEmployee: false, isActive: true } },
+      featureLookup,
       projectLookup,
       { $project: {
         projectList,
+        featureAccess,
         _id: 1,
         firstname: '$firstname',
         lastname: '$lastname',
