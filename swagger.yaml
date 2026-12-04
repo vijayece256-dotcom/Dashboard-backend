@@ -387,6 +387,42 @@ paths:
           description: Admin or active reporting manager access is required.
         '404':
           description: Employee not found.
+  /api/v1/employee/{employeeId}/reset-password:
+    post:
+      tags: [Employee]
+      summary: Reset an employee password
+      description: An administrator can generate a random temporary password that expires in 30 minutes. The reset revokes existing employee sessions. After signing in with the temporary password, the employee sets a permanent password through PUT /api/v1/auth/password.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: employeeId
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-fA-F0-9]{24}$'
+      responses:
+        '200':
+          description: Temporary password generated.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [temporaryPassword, expiresAt]
+                properties:
+                  temporaryPassword:
+                    type: string
+                  expiresAt:
+                    type: string
+                    format: date-time
+        '400':
+          description: Invalid employee ID.
+        '401':
+          description: Authentication is required.
+        '403':
+          description: Admin access is required.
+        '404':
+          description: Employee not found.
   /api/v1/auth/login:
     post:
       tags: [Authentication]
@@ -2324,6 +2360,15 @@ components:
               type: array
               items:
                 type: string
+    EmployeeFeatureAccess:
+      allOf:
+        - $ref: '#/components/schemas/Feature'
+        - type: object
+          required: [status]
+          properties:
+            status:
+              type: boolean
+              description: True if the employee has access to the feature.
     EmployeeDetailsResponse:
       allOf:
         - $ref: '#/components/schemas/EmployeeResponseBase'
@@ -2333,8 +2378,8 @@ components:
             featureAccess:
               type: array
               items:
-                $ref: '#/components/schemas/Feature'
-              description: Features assigned to the employee.
+                $ref: '#/components/schemas/EmployeeFeatureAccess'
+              description: All features with the employee's access status for each.
             phonenumber2:
               type: string
               nullable: true

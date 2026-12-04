@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { NextFunction, Request, Response, Router } from 'express';
 import { isValidObjectId, Types } from 'mongoose';
 import { HttpError } from '../../../middlewares/error';
@@ -297,7 +298,7 @@ router.get('/:employeeId', async (req: Request, res: Response, next: NextFunctio
     const employeeId = validateEmployeeId(req.params.employeeId);
     const employee = await CustomerModel.findOne({ _id: employeeId, userType: 'employee' });
     if (!employee) throw new HttpError(404, 'Employee not found');
-    const featureCodes = employee.featureAccess ?? [];
+    const grantedFeatureCodes = new Set((employee.featureAccess ?? []).map((code) => code.toLowerCase()));
     const isReportingManager = employee.isReportingManager === true;
     const [projectCounts, taskCounts, features, manager] = await Promise.all([
       ProjectModel.aggregate([
@@ -308,25 +309,23 @@ router.get('/:employeeId', async (req: Request, res: Response, next: NextFunctio
         { $match: { employeeId } },
         { $group: { _id: '$status', count: { $sum: 1 } } },
       ]),
-      featureCodes.length
-        ? FeatureModel.find({ featureCode: { $in: featureCodes } })
-          .collation({ locale: 'en', strength: 2 }).select('_id featureName featureCode').lean()
-        : [],
+      FeatureModel.find().select('_id featureName featureCode').sort({ featureName: 1, featureCode: 1 }).lean(),
       !isReportingManager && employee.manager_id
         ? CustomerModel.findById(employee.manager_id).select('firstname lastname username').lean()
         : null,
     ]);
-    const featuresByCode = new Map(features.map((feature) => [feature.featureCode.toLowerCase(), feature]));
     const projectsByStatus = Object.fromEntries(projectCounts.map(({ _id, count }) => [_id, count]));
     const tasksByStatus = Object.fromEntries(taskCounts.map(({ _id, count }) => [_id, count]));
     res.status(200).json({
       ...withoutPassword(employee),
       phonenumber2: employee.phonenumber2 ?? null,
       isReportingManager,
-      featureAccess: featureCodes.flatMap((code) => {
-        const feature = featuresByCode.get(code.toLowerCase());
-        return feature ? [{ _id: feature._id, featureName: feature.featureName, featureCode: feature.featureCode }] : [];
-      }),
+      featureAccess: features.map(({ _id, featureName, featureCode }) => ({
+        _id,
+        featureName,
+        featureCode,
+        status: grantedFeatureCodes.has(featureCode.toLowerCase()),
+      })),
       manager: manager ? {
         first_name: manager.firstname,
         lastName: manager.lastname,
@@ -394,6 +393,27 @@ router.put('/:employeeId', requireEmployeeWriteAccess, async (req: Request, res:
     );
     if (!employee) throw new HttpError(404, 'Employee not found');
     res.status(200).json(withoutPassword(employee));
+  } catch (error) { next(error); }
+});
+
+router.post('/:employeeId/reset-password', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const employeeId = validateEmployeeId(req.params.employeeId);
+    const temporaryPassword = randomBytes(24).toString('base64url');
+    const password = await hashPassword(temporaryPassword);
+    const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+    const employee = await CustomerModel.findOneAndUpdate(
+      { _id: employeeId, userType: 'employee' },
+      { $set: { password, isPermanentPassword: false, temporaryPasswordExpiresAt: expiresAt } },
+    ).select('_id');
+    if (!employee) throw new HttpError(404, 'Employee not found');
+
+    await RefreshTokenModel.updateMany(
+      { customerId: employee._id, revokedAt: null },
+      { $set: { revokedAt: new Date() } },
+    );
+    res.set('Cache-Control', 'no-store');
+    res.status(200).json({ temporaryPassword, expiresAt });
   } catch (error) { next(error); }
 });
 

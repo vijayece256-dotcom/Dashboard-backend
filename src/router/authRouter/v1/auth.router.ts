@@ -84,10 +84,13 @@ async function buildProfile(customer: Customer): Promise<Record<string, unknown>
 router.post('/login', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { emailaddress, password } = validateLogin(req.body);
-    const customer = await CustomerModel.findOne({ emailaddress }).select('+password');
+    const customer = await CustomerModel.findOne({ emailaddress }).select('+password +temporaryPasswordExpiresAt');
     const valid = customer ? await verifyPassword(password, customer.password) : false;
     if (!customer || !valid) throw new HttpError(401, 'emailaddress or password is invalid');
     if (!customer.isActive) throw new HttpError(403, 'Account is inactive');
+    if (!customer.isPermanentPassword && customer.temporaryPasswordExpiresAt && customer.temporaryPasswordExpiresAt.getTime() <= Date.now()) {
+      throw new HttpError(401, 'Temporary password has expired');
+    }
     const profile = await buildProfile(customer);
     if (!customer.isPermanentPassword) {
       const tokens = await createFreshSession(customer);
@@ -103,12 +106,13 @@ router.put('/password', authenticate, async (req: Request, res: Response, next: 
   try {
     const { newPassword } = validatePasswordChange(req.body);
     const auth = res.locals.auth as { customerId: string };
-    const customer = await CustomerModel.findById(auth.customerId).select('+password');
+    const customer = await CustomerModel.findById(auth.customerId).select('+password +temporaryPasswordExpiresAt');
     if (!customer) throw new HttpError(401, 'Unauthorized');
     if (!customer.isActive) throw new HttpError(403, 'Account is inactive');
 
     customer.password = await hashPassword(newPassword);
     customer.isPermanentPassword = true;
+    customer.temporaryPasswordExpiresAt = undefined;
     await customer.save();
 
     const tokens = await createFreshSession(customer);
