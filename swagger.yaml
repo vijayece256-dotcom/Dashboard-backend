@@ -245,7 +245,7 @@ paths:
     post:
       tags: [Employee]
       summary: Create an employee
-      description: Admin access is required. teamId and designationId are optional; supplied references must be active, and a supplied designation must belong to teamId when teamId is also supplied.
+      description: Admin or active reporting manager access is required. teamId and designationId are optional; supplied references must be active, and a supplied designation must belong to teamId when teamId is also supplied.
       security:
         - bearerAuth: []
       requestBody:
@@ -276,7 +276,7 @@ paths:
         '401':
           description: Access token is missing, invalid, expired, or revoked.
         '403':
-          description: Admin access is required.
+          description: Admin or active reporting manager access is required.
   /api/v1/employee/{employeeId}:
     parameters:
       - name: employeeId
@@ -288,7 +288,7 @@ paths:
     get:
       tags: [Employee]
       summary: Get an employee by ID
-      description: Admin access is required. Returns all employee fields except the password, including featureAccess when set.
+      description: Available to authenticated administrators and employees. Returns all employee fields except the password, including featureAccess when set.
       security:
         - bearerAuth: []
       responses:
@@ -302,14 +302,12 @@ paths:
           description: Invalid employee ID.
         '401':
           description: Access token is missing, invalid, expired, or revoked.
-        '403':
-          description: Admin access is required.
         '404':
           description: Employee not found.
     patch:
       tags: [Employee]
       summary: Activate or deactivate an employee
-      description: Admin access is required. Set isActive to true to activate the employee or false to deactivate them.
+      description: Admin or active reporting manager access is required. Set isActive to true to activate the employee or false to deactivate them.
       security:
         - bearerAuth: []
       requestBody:
@@ -334,13 +332,13 @@ paths:
         '401':
           description: Access token is missing, invalid, expired, or revoked.
         '403':
-          description: Admin access is required.
+          description: Admin or active reporting manager access is required.
         '404':
           description: Employee not found.
     put:
       tags: [Employee]
       summary: Update an employee
-      description: Admin access is required. Change passwords through PUT /api/v1/auth/password.
+      description: Admin or active reporting manager access is required. Change passwords through PUT /api/v1/auth/password.
       security:
         - bearerAuth: []
       requestBody:
@@ -361,7 +359,7 @@ paths:
         '401':
           description: Access token is missing, invalid, expired, or revoked.
         '403':
-          description: Admin access is required.
+          description: Admin or active reporting manager access is required.
         '404':
           description: Employee not found.
         '409':
@@ -369,7 +367,7 @@ paths:
     delete:
       tags: [Employee]
       summary: Delete an employee
-      description: Admin access is required. This permanently deletes the employee and revokes their active access and refresh tokens.
+      description: Admin or active reporting manager access is required. This permanently deletes the employee and revokes their active access and refresh tokens.
       security:
         - bearerAuth: []
       responses:
@@ -386,7 +384,7 @@ paths:
         '401':
           description: Access token is missing, invalid, expired, or revoked.
         '403':
-          description: Admin access is required.
+          description: Admin or active reporting manager access is required.
         '404':
           description: Employee not found.
   /api/v1/auth/login:

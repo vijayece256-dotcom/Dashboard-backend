@@ -14,6 +14,19 @@ import { validateEmployeeInput } from '../../../validations/employee.validation'
 
 const router = Router();
 
+async function requireEmployeeWriteAccess(_req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    const auth = res.locals.auth as { customerId: string; userType: 'admin' | 'employee' };
+    if (auth.userType === 'employee') {
+      const manager = await CustomerModel.exists({
+        _id: auth.customerId, userType: 'employee', isActive: true, isReportingManager: true,
+      });
+      if (!manager) throw new HttpError(403, 'Admin or active reporting manager access is required');
+    }
+    next();
+  } catch (error) { next(error); }
+}
+
 router.get('/manager', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const teamIdValue = req.query.teamId;
@@ -100,7 +113,7 @@ function withoutPassword(employee: { toObject: () => object }): Record<string, u
   return result;
 }
 
-router.post('/', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
+router.post('/', requireEmployeeWriteAccess, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const input = validateEmployeeInput(req.body, true);
     await validateReferences(input.teamId, input.designationId);
@@ -279,7 +292,7 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   } catch (error) { next(error); }
 });
 
-router.get('/:employeeId', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
+router.get('/:employeeId', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const employeeId = validateEmployeeId(req.params.employeeId);
     const employee = await CustomerModel.findOne({ _id: employeeId, userType: 'employee' });
@@ -315,7 +328,7 @@ router.get('/:employeeId', requireAdmin, async (req: Request, res: Response, nex
   } catch (error) { next(error); }
 });
 
-router.patch('/:employeeId/status', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
+router.patch('/:employeeId/status', requireEmployeeWriteAccess, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const employeeId = validateEmployeeId(req.params.employeeId);
     if (!req.body || typeof req.body.isActive !== 'boolean') {
@@ -331,7 +344,7 @@ router.patch('/:employeeId/status', requireAdmin, async (req: Request, res: Resp
   } catch (error) { next(error); }
 });
 
-router.put('/:employeeId', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
+router.put('/:employeeId', requireEmployeeWriteAccess, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const employeeId = validateEmployeeId(req.params.employeeId);
     const input = validateEmployeeInput(req.body);
@@ -362,7 +375,7 @@ router.put('/:employeeId', requireAdmin, async (req: Request, res: Response, nex
   } catch (error) { next(error); }
 });
 
-router.delete('/:employeeId', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
+router.delete('/:employeeId', requireEmployeeWriteAccess, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const employeeId = validateEmployeeId(req.params.employeeId);
     const employee = await CustomerModel.findOne({ _id: employeeId, userType: 'employee' }).select('_id');
