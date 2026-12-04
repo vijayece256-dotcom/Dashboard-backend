@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { FilterQuery, isValidObjectId, Types } from 'mongoose';
 import { HttpError } from '../../../middlewares/error';
+import { assertProjectReadAccess } from '../../../services/project-access.service';
 import { requireAdmin } from '../../../middlewares/require-admin';
 import { CustomerModel } from '../../../models/customer.model';
 import { ProjectCounterModel } from '../../../models/project-counter.model';
@@ -227,13 +228,14 @@ router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   } catch (error) { next(error); }
 });
 
-router.get('/:id', requireAdmin, async (req: Request, res: Response, next: NextFunction) => {
+router.get('/:id', async (req: Request, res: Response, next: NextFunction) => {
   try {
     validateProjectId(req.params.id);
     const project = await ProjectModel.findById(req.params.id)
       .populate('teamId', 'teamName')
       .lean();
     if (!project) throw new HttpError(404, 'Project not found');
+    assertProjectReadAccess(project, res.locals.auth);
     res.status(200).json(withTeamObject(project));
   } catch (error) { next(error); }
 });

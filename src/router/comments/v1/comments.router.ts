@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { isValidObjectId, Types } from 'mongoose';
 import { HttpError } from '../../../middlewares/error';
+import { ProjectReadAuth, assertProjectReadAccess } from '../../../services/project-access.service';
 import { ProjectCommentModel } from '../../../models/project-comment.model';
 import { ProjectModel } from '../../../models/project.model';
 import { TaskCommentModel } from '../../../models/task-comment.model';
@@ -17,7 +18,7 @@ type CommentTarget =
   | { type: 'project'; id: Types.ObjectId; projectID: string }
   | { type: 'task'; id: Types.ObjectId; taskTicketId: string; reporterId: Types.ObjectId; projectId: Types.ObjectId; teamId: Types.ObjectId };
 
-async function resolveTarget(req: Request): Promise<CommentTarget> {
+async function resolveTarget(req: Request, projectReadAuth?: ProjectReadAuth): Promise<CommentTarget> {
   const type = req.query.type;
   const projectId = req.query.projectId;
   const taskId = req.query.taskId;
@@ -30,9 +31,10 @@ async function resolveTarget(req: Request): Promise<CommentTarget> {
       throw new HttpError(400, 'A projectId is required for project comments; taskId must not be supplied.');
     }
     const project = isValidObjectId(projectId)
-      ? await ProjectModel.findById(projectId).select('_id projectID').lean()
-      : await ProjectModel.findOne({ projectID: projectId.toUpperCase() }).select('_id projectID').lean();
+      ? await ProjectModel.findById(projectId).select('_id projectID assignedEmployees').lean()
+      : await ProjectModel.findOne({ projectID: projectId.toUpperCase() }).select('_id projectID assignedEmployees').lean();
     if (!project) throw new HttpError(404, 'Project not found');
+    if (projectReadAuth) assertProjectReadAccess(project, projectReadAuth);
     return { type, id: project._id, projectID: project.projectID };
   }
 
@@ -103,7 +105,7 @@ async function recordCommentActivity(
 
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const target = await resolveTarget(req);
+    const target = await resolveTarget(req, res.locals.auth);
     const filter = target.type === 'project' ? { projectId: target.id } : { taskId: target.id };
     const comments = target.type === 'project'
       ? await ProjectCommentModel.find(filter).populate('employeeId', employeeProjection).sort({ createdAt: -1 }).lean()

@@ -1248,6 +1248,7 @@ paths:
     get:
       tags: [Project]
       summary: Get a project by MongoDB _id
+      description: Available to administrators and employees assigned to the project.
       security:
         - bearerAuth: []
       responses:
@@ -1262,7 +1263,7 @@ paths:
         '401':
           description: Access token is missing, invalid, expired, or revoked.
         '403':
-          description: Admin access is required.
+          description: The employee is not assigned to the project.
         '404':
           description: Project not found.
     put:
@@ -1328,6 +1329,7 @@ paths:
     get:
       tags: [Comments]
       summary: List comments for a project
+      description: Available to administrators and employees assigned to the project.
       security:
         - bearerAuth: []
       responses:
@@ -1342,7 +1344,7 @@ paths:
         '401':
           description: Access token is missing, invalid, expired, or revoked.
         '403':
-          description: Admin or employee access is required.
+          description: The employee is not assigned to the project.
         '404':
           description: Project not found.
     post:
@@ -1470,6 +1472,7 @@ paths:
     get:
       tags: [Comments]
       summary: List comments for a task or project
+      description: Project comments are available to administrators and employees assigned to the project.
       security:
         - bearerAuth: []
       responses:
@@ -1486,6 +1489,7 @@ paths:
                     items:
                       $ref: '#/components/schemas/ProjectComment'
         '400': { description: type and its matching target ID are required. }
+        '403': { description: The employee is not assigned to the project. }
     post:
       tags: [Comments]
       summary: Add a comment to a task or project

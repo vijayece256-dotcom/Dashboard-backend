@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response, Router } from 'express';
 import { isValidObjectId, Types } from 'mongoose';
 import { HttpError } from '../../../middlewares/error';
+import { assertProjectReadAccess } from '../../../services/project-access.service';
 import { ProjectCommentModel } from '../../../models/project-comment.model';
 import { ProjectModel } from '../../../models/project.model';
 import { activityRoleLabel, recordProjectActivity } from '../../../services/project-activity.service';
@@ -12,8 +13,8 @@ const employeeProjection = 'firstname lastname';
 
 async function findProject(projectId: string) {
   const project = isValidObjectId(projectId)
-    ? await ProjectModel.findById(projectId).select('_id projectID').lean()
-    : await ProjectModel.findOne({ projectID: projectId.toUpperCase() }).select('_id projectID').lean();
+    ? await ProjectModel.findById(projectId).select('_id projectID assignedEmployees').lean()
+    : await ProjectModel.findOne({ projectID: projectId.toUpperCase() }).select('_id projectID assignedEmployees').lean();
   if (!project) throw new HttpError(404, 'Project not found');
   return project;
 }
@@ -63,6 +64,7 @@ router.post('/', async (req: Request, res: Response, next: NextFunction) => {
 router.get('/', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const project = await findProject(req.params.projectId);
+    assertProjectReadAccess(project, res.locals.auth);
     const comments = await ProjectCommentModel.find({ projectId: project._id })
       .populate('employeeId', employeeProjection)
       .sort({ createdAt: -1 })
